@@ -1,0 +1,84 @@
+name: Build TWRP (SM-A015F)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "true = build TWRP, false = only fetch the manifest"
+        type: boolean
+        default: true
+
+env:
+  BUILD: ${{ github.event.inputs.build || 'true' }}
+  MANIFEST: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git
+  BRANCH: twrp-12.1
+
+jobs:
+  twrp:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
+          sudo docker image prune -af
+          df -h /
+
+      - name: Swap
+        run: |
+          sudo fallocate -l 12G /mnt/twrp.swap
+          sudo chmod 600 /mnt/twrp.swap
+          sudo mkswap /mnt/twrp.swap
+          sudo swapon /mnt/twrp.swap
+
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential curl flex git gnupg gperf libncurses5 libncurses5-dev libssl-dev libxml2-utils openjdk-11-jdk-headless python3 rsync unzip xsltproc zip zlib1g-dev
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod +x /usr/local/bin/repo
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+
+      - name: Manifest and sources
+        run: |
+          mkdir -p "$HOME/twrp" && cd "$HOME/twrp"
+          if [ ! -f build/envsetup.sh ]; then
+            repo init --depth=1 -u "$MANIFEST" -b "$BRANCH" </dev/null
+            if [ "$BUILD" = "true" ]; then
+              repo sync -c --no-clone-bundle --no-tags --optimized-fetch --force-sync -j4
+            fi
+          fi
+
+      - name: Device tree
+        if: env.BUILD == 'true'
+        run: |
+          mkdir -p "$HOME/twrp/device/samsung"
+          rsync -a --delete device/samsung/a01q/ "$HOME/twrp/device/samsung/a01q/"
+
+      - name: Build recovery
+        if: env.BUILD == 'true'
+        run: |
+          cd "$HOME/twrp"
+          export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C
+          source build/envsetup.sh
+          lunch twrp_a01q-eng
+          mka recoveryimage
+
+      - name: Package (Odin .tar)
+        if: env.BUILD == 'true'
+        run: |
+          mkdir -p artifacts
+          cp "$HOME/twrp/out/target/product/a01q/recovery.img" artifacts/
+          test "$(stat -c%s artifacts/recovery.img)" -le 67108864
+          cd artifacts
+          tar -H ustar -cf twrp-a01q.tar recovery.img
+          sha256sum recovery.img twrp-a01q.tar > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        if: env.BUILD == 'true'
+        with:
+          name: twrp-a01q
+          path: artifacts/
