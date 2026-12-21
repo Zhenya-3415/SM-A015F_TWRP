@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Free disk space
         run: |
@@ -77,7 +77,7 @@ jobs:
           tar -H ustar -cf twrp-a01q.tar recovery.img
           sha256sum recovery.img twrp-a01q.tar > SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: env.BUILD == 'true'
         with:
           name: twrp-a01q
