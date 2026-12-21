@@ -88,8 +88,9 @@ jobs:
           cp "$HOME/twrp/out/target/product/a01q/recovery.img" artifacts/
           test "$(stat -c%s artifacts/recovery.img)" -le 67108864
           cd artifacts
-          tar -H ustar -cf twrp-a01q.tar recovery.img
-          sha256sum recovery.img twrp-a01q.tar > SHA256SUMS
+          python3 "$HOME/twrp/external/avb/avbtool.py" make_vbmeta_image --flags 3 --padding_size 4096 --output vbmeta_disabled.img
+          tar -H ustar -cf twrp-a01q.tar recovery.img vbmeta_disabled.img
+          sha256sum recovery.img vbmeta_disabled.img twrp-a01q.tar > SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         if: env.BUILD == 'true'
