@@ -61,11 +61,25 @@ jobs:
       - name: Build recovery
         if: env.BUILD == 'true'
         run: |
+          set -o pipefail
           cd "$HOME/twrp"
           export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C
           source build/envsetup.sh
           lunch twrp_a01q-eng
-          mka recoveryimage
+          mka recoveryimage 2>&1 | tee "$HOME/build.log"
+
+      - name: Report errors
+        if: failure() || (success() && env.BUILD == 'true')
+        run: |
+          df -h / || true
+          [ -f "$HOME/build.log" ] || exit 0
+          report() { [ -n "$3" ] && echo "::$1 title=$2::$(printf '%s' "$3" | head -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')"; return 0; }
+          if [ "${{ job.status }}" = "failure" ]; then
+            report error "first errors" "$(grep -n -m8 -A6 -E 'FAILED:|error:|^ninja: error' "$HOME/build.log")"
+            report error "log tail" "$(tail -n 40 "$HOME/build.log")"
+          else
+            report notice "warnings in device tree" "$(grep -i 'warning' "$HOME/build.log" | grep -E 'a01q' | sort -u | head -30)"
+          fi
 
       - name: Package (Odin .tar)
         if: env.BUILD == 'true'
