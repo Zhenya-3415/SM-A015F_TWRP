@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local changes to bootable/recovery: version string, reboot menu, Russian strings."""
+"""Local changes to bootable/recovery: version string, reboot menu, Russian strings, no ADB sideload."""
 import re, sys
 from xml.sax.saxutils import escape
 R = sys.argv[1]
@@ -79,19 +79,45 @@ for f in glob.glob(f'{R}/gui/theme/**/languages/*.xml', recursive=True):
         removed += 1
 assert removed, 'no extra languages found'
 
-# 5. Empty "Addons" button in Advanced; the list below it moves down
-def addons(s):
-    a = s.index('<page name="advanced">')
-    i = s.index('<listbox style="advanced_listbox">', a)
-    j = s.index('/>', s.index('<placement', i)) + 2
+# 5. ADB Sideload is removed; an empty "Addons" button takes its place
+def cut(s, start, end, repl=''):
+    assert s.count(start) == 1, f'marker not unique: {start!r}'
+    i = s.index(start)
+    j = s.index(end, i)
+    return s[:i] + repl + s[j:]
+
+def theme(s):
+    text = s.index('<text>{@adb_sideload_btn=ADB Sideload}</text>')
+    i = s.rindex('<button', 0, text)
+    j = s.index('</button>', text) + len('</button>')
     button = ('<button style="main_button">\n'
-              '\t\t\t\t<placement x="%indent%" y="%row13a_y%"/>\n'
+              '\t\t\t\t<placement x="%center_x%" y="%row2a_y%"/>\n'
               '\t\t\t\t<text>{@addons_btn=Addons}</text>\n'
-              '\t\t\t</button>\n\n\t\t\t')
-    lst = s[i:j].replace('%row13a_y%', '%row18a_y%').replace('%listbox_advanced_height%', '380')
-    assert lst != s[i:j]
-    return s[:i] + button + lst + s[j:]
-edit('gui/theme/common/portrait.xml', addons)
+              '\t\t\t</button>')
+    s = s[:i] + button + s[j:]
+    return cut(s, '<page name="sideload">', '<page name="fixcontexts">')
+edit('gui/theme/common/portrait.xml', theme)
+
+def action(s):
+    s = cut(s, 'int GUIAction::adbsideload(', 'int GUIAction::openrecoveryscript(')
+    s, n = re.subn(r'^.*(ADD_ACTION\(adbsideload|pid_t sideload_child_pid|"fuse_sideload\.h"|adb_install\.h).*\n', '', s, flags=re.M)
+    assert n >= 5, n
+    return s
+edit('gui/action.cpp', action)
+edit('gui/objects.hpp', lambda s: re.sub(r'^.*int adbsideload(cancel)?\(std::string arg\);\n', '', s, flags=re.M))
+
+def ors(s):
+    s = cut(s, '} else if (strcmp(command, "sideload") == 0) {', '} else if (strcmp(command, "fixperms")')
+    s = cut(s, '\tif (sideload)\n', '\treturn ret_val;')
+    s = s.replace(', sideload = 0;', ';')
+    return re.sub(r'^.*("fuse_sideload\.h"|adb_install\.h").*\n', '', s, flags=re.M)
+edit('openrecoveryscript.cpp', ors)
+edit('orscmd/orscmd.cpp', lambda s: re.sub(r'^.*printf\("  sideload\\n"\);\n', '', s, flags=re.M))
+
+# minadbd (the sideload daemon) is neither built nor packed
+edit('twrpinstall/Android.bp', lambda s: re.sub(r'^\s*"adb_install\.cpp",\n', '', s, flags=re.M))
+edit('Android.mk', lambda s: re.sub(r'^\s*minadbd \\\n', '', s.replace(' libminadbd_services', ''), flags=re.M))
+edit('prebuilt/Android.mk', lambda s: re.sub(r'^.*(/system/bin/minadbd|/libminadbd\.so)\n', '', s, flags=re.M))
 
 for lang, label in (('en', 'Addons'), ('ru', 'Аддоны')):
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
