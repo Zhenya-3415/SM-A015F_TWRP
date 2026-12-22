@@ -1,6 +1,0 @@
-modified_ramdisk_error|ramdisk 文件已被修改，无法创建可刷入的 ramdisk。请使用 fastboot boot twrp 后重试，或使用“安装 Recovery Ramdisk”。
-create_ramdisk_error|创建可刷入的 ramdisk 失败。
-data_media_fbe_msg|TWRP 不会在 FBE 设备上重建 /data/media。请重启进入系统以创建它。
-remove_dynamic_groups_confirm|取消映射所有 Super 分区？
-remove_dynamic_groups|正在取消映射 Super 分区...
-remove_dynamic_groups_complete|已取消映射所有 Super 分区
