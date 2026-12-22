@@ -78,3 +78,21 @@ for f in glob.glob(f'{R}/gui/theme/**/languages/*.xml', recursive=True):
         os.remove(f)
         removed += 1
 assert removed, 'no extra languages found'
+
+# 5. Empty "Addons" button in Advanced; the list below it moves down
+def addons(s):
+    a = s.index('<page name="advanced">')
+    i = s.index('<listbox style="advanced_listbox">', a)
+    j = s.index('/>', s.index('<placement', i)) + 2
+    button = ('<button style="main_button">\n'
+              '\t\t\t\t<placement x="%indent%" y="%row13a_y%"/>\n'
+              '\t\t\t\t<text>{@addons_btn=Addons}</text>\n'
+              '\t\t\t</button>\n\n\t\t\t')
+    lst = s[i:j].replace('%row13a_y%', '%row18a_y%').replace('%listbox_advanced_height%', '380')
+    assert lst != s[i:j]
+    return s[:i] + button + lst + s[j:]
+edit('gui/theme/common/portrait.xml', addons)
+
+for lang, label in (('en', 'Addons'), ('ru', 'Аддоны')):
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
+        '</resources>', f'\t<string name="addons_btn">{label}</string>\n\t</resources>'))
