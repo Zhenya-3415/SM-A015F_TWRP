@@ -57,6 +57,8 @@ jobs:
         run: |
           mkdir -p "$HOME/twrp/device/samsung"
           rsync -a --delete device/samsung/a01q/ "$HOME/twrp/device/samsung/a01q/"
+          git -C "$HOME/twrp/bootable/recovery" checkout -q .
+          python3 patches/apply.py "$HOME/twrp/bootable/recovery"
           # libresetprop (needed by FBE decryption) is built from magisk-prebuilt
           rm -rf "$HOME/twrp/external/magisk-prebuilt"
           git clone --depth 1 -b android-11 --recurse-submodules --shallow-submodules \
