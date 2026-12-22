@@ -57,6 +57,10 @@ jobs:
         run: |
           mkdir -p "$HOME/twrp/device/samsung"
           rsync -a --delete device/samsung/a01q/ "$HOME/twrp/device/samsung/a01q/"
+          # libresetprop (needed by FBE decryption) is built from magisk-prebuilt
+          rm -rf "$HOME/twrp/external/magisk-prebuilt"
+          git clone --depth 1 -b android-11 --recurse-submodules --shallow-submodules \
+            https://github.com/TeamWin/external_magisk-prebuilt "$HOME/twrp/external/magisk-prebuilt"
 
       - name: Build recovery
         if: env.BUILD == 'true'
@@ -84,6 +88,10 @@ jobs:
       - name: Package (Odin .tar)
         if: env.BUILD == 'true'
         run: |
+          root="$HOME/twrp/out/target/product/a01q/recovery/root"
+          for f in system/lib/libresetprop.so system/bin/hwservicemanager vendor/bin/qseecomd; do
+            test -e "$root/$f" || { echo "::error::missing in ramdisk: $f"; exit 1; }
+          done
           mkdir -p artifacts
           cp "$HOME/twrp/out/target/product/a01q/recovery.img" artifacts/
           test "$(stat -c%s artifacts/recovery.img)" -le 67108864
