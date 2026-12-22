@@ -38,3 +38,21 @@ on property:ro.boot.usbcontroller=*
 on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
+
+# --- FBE decryption support (Qualcomm keymaster via qseecomd) ---
+# TWRP sets twrp.mount_to_decrypt=1 when it starts decrypting /data.
+# TAs (cmnlib, skm, ...) are in the apnhlos partition (NON-HLOS.bin), stock mounts it on /vendor/firmware_mnt.
+on property:twrp.mount_to_decrypt=1
+    wait /vendor/bin/qseecomd 10
+    mount vfat /dev/block/bootdevice/by-name/apnhlos /vendor/firmware_mnt ro nosuid nodev
+    start twrp_qseecomd
+
+on property:twrp.mount_to_decrypt=0
+    stop twrp_qseecomd
+
+service twrp_qseecomd /vendor/bin/qseecomd
+    user root
+    group root
+    disabled
+    seclabel u:r:recovery:s0
+    setenv LD_LIBRARY_PATH /system/lib:/vendor/lib:/vendor/lib/hw
