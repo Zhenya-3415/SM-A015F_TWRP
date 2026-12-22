@@ -1,0 +1,125 @@
+data_backup|Дані (без пам'яті)
+autostorage|Пам'ять
+wipe_dalvik_btn|Очистити Dalvik
+wipe_dalvik_confirm|Очистити Dalvik?
+wipe_dalvik_complete|Dalvik очищено
+reboot_install_app_hdr|Встановити застосунок TWRP
+reboot_install_app1|Встановити офіційний застосунок TWRP?
+reboot_install_app2|Застосунок перевіряє нові версії TWRP.
+reboot_install_app_prompt_install|Пропонувати встановити застосунок TWRP
+reboot_install_app_system|Встановити як системний
+reboot_installing_app|Встановлення застосунку...
+swipe_to_install_app|Проведіть, щоб встановити
+uninstall_twrp_system_app|Видалити застосунок TWRP із системи
+uninstall_twrp_system_app_confirm|Видалити застосунок TWRP із системи?
+uninstalling_twrp_system_app|Видалення застосунку TWRP...
+uninstall_twrp_system_app_complete|Застосунок TWRP видалено
+factory_reset5|(без користувачів і блокування екрана)
+skip_digest_zip_chk|Не перевіряти суму перед встановленням zip
+current_boot_slot|Поточний слот: %tw_active_slot%
+boot_slot_a|Слот A
+boot_slot_b|Слот B
+changing_boot_slot|Зміна слота
+changing_boot_slot_complete|Слот змінено
+auto_reflashtwrp_chk|Перепрошивати TWRP після встановлення прошивки
+vibration_disabled|Вібрацію на цьому пристрої вимкнено
+fm_open_terminal_btn|Відкрити термінал тут
+fm_edit_file|Редагувати файл
+decrypt_data_vold_os_missing|Бракує файлів для розшифрування vold: {1}
+install_twrp_ramdisk|Встановити Recovery Ramdisk
+install_kernel|Встановити ядро
+repack_kernel_confirm_hdr|Встановлення ядра
+repack_ramdisk_confirm_hdr|Встановлення Recovery
+repack_kernel_confirm|Встановити ядро?
+repack_ramdisk_confirm|Встановити Recovery?
+repack_backup_first|Спершу зробити копію образу
+repack|Перепакувати
+swipe_to_install|Проведіть, щоб встановити
+installing|Встановлення...
+install_complete|Встановлено
+unpack_error|Помилка розпакування образу.
+repack_error|Помилка пакування образу.
+modified_ramdisk_error|Файли ramdisk змінено, створити ramdisk неможливо. Запустіть fastboot boot twrp і повторіть або скористайтеся «Встановити Recovery Ramdisk».
+create_ramdisk_error|Не вдалося створити ramdisk.
+unpacking_image|Розпакування {1}...
+repacking_image|Пакування {1}...
+repack_image_hdr|Виберіть образ
+repack_overwrite_warning|Якщо пристрій мав root, його перезаписано і треба встановити знову.
+reflash_twrp|Прошити поточний TWRP
+reflash_twrp_confirm|Прошити поточний TWRP?
+reflashing_twrp|Прошивання TWRP...
+reflash_twrp_complete|TWRP прошито
+fix_recovery_loop|Виправити циклічне завантаження Recovery
+fix_recovery_loop_confirm|Виправити циклічне завантаження?
+fixing_recovery_loop|Виправлення...
+fix_recovery_loop_complete|Виправлено
+fixing_recovery_loop_patch|Патчинг ядра...
+fix_recovery_loop_patch_error|Помилка патчингу ядра.
+decrypt_users|Розшифрувати користувачів
+decrypt_users_selection|Виберіть ID користувача
+select_user|Вибрати користувача
+backup_storage_undecrypt_warning|Копія не міститиме частину файлів користувача {1}, бо його не розшифровано.
+decrypting_user_fbe|Розшифрування FBE користувача {1}...
+decrypt_user_success_fbe|Користувача {1} розшифровано
+decrypt_user_fail_fbe|Не вдалося розшифрувати користувача {1}
+decrypt_data_enter_pass_fbe|Пароль користувача [%tw_crypto_user_id%]
+decrypt_data_enter_pattern_fbe|Ключ користувача [%tw_crypto_user_id%]
+multiuser_warning1|Не всіх користувачів розшифровано!
+multiuser_warning2|Копіювання та відновлення можуть не спрацювати!
+multiuser_warning_accept|Продовжити
+multiuser_warning_hdr|Кілька користувачів
+cache_dalvik_done|-- Кеш Dalvik очищено!
+decrypt_success_nodev|Дані розшифровано
+digest_matched|Контрольна сума '{1}' збігається.
+backup_storage_warning|Копії {1} не містять файлів внутрішньої пам'яті (фото, завантаження).
+invalid_zip_format|Неправильний формат zip!
+fail_sysmap|Не вдалося відобразити файл '{1}'
+copy_logcat|Logcat скопійовано в {1}
+include_logcat|Додати Logcat
+sha2_chk|Використовувати SHA2
+unable_set_boot_slot|Помилка зміни слота на {1}
+unmount_sys_install|Відмонтувати System перед встановленням ZIP
+unmount_system|Відмонтування System...
+unmount_system_err|Не вдалося відмонтувати System
+flash_ab_inactive|Прошивання A/B zip у неактивний слот: {1}
+flash_ab_reboot|Щоб прошити ще zip, перезавантажте recovery.
+flash_ab_both_slots|Прошити в обидва слоти
+ozip_decrypt_decryption|Розшифрування Ozip...
+ozip_decrypt_finish|Ozip розшифровано!
+enable_adb|Увімкнути ADB
+enable_fastboot|Увімкнути Fastboot
+fastboot_console_msg|Режим Fastboot
+data_media_fbe_msg|TWRP не створює /data/media на пристроях з FBE. Завантажте систему.
+rescue_party0|Спрацював Android Rescue Party! Можливі рішення:
+rescue_party1| 1. Очистити кеш та/або
+rescue_party2| 2. Форматувати дані та/або
+rescue_party3| 3. Встановити прошивку начисто.
+rescue_party4|Повідомлена проблема:
+restore_system_context|Немає контексту за замовчуванням для {1} -- Android може не завантажитися.
+change_twrp_folder_btn|Змінити папку TWRP
+change_twrp_folder_on_process|Зміна папки TWRP
+change_twrp_folder_after_process|Папку TWRP змінено на
+tw_folder_exists|Папка з такою назвою вже є!
+unmap_super_devices|Відключити розділи Super
+unmap_super_devices_confirm|Відключити всі розділи Super?
+unmapping_super_devices|Відключення розділів Super...
+unmap_super_devices_complete|Розділи Super відключено
+remove_dynamic_groups_confirm|Відключити всі розділи Super?
+remove_dynamic_groups|Відключення розділів Super...
+remove_dynamic_groups_complete|Розділи Super відключено
+mount_vab_partitions|Розділи Super можуть не монтуватися до перезавантаження recovery.
+merges_snapshots|Об'єднати знімки
+merge_snapshots_confirm|Об'єднати знімки?
+merging_snapshots|Об'єднання знімків...
+merging_snapshots_complete|Знімки об'єднано
+restore_pin_password|Відновити з увімкненим PIN/паролем?
+restore_pattern|Відновити з увімкненим графічним ключем?
+restore_pin|Відновити з увімкненим PIN?
+continue_restore_encrypted|Продовжити відновлення?
+restore_with_pin_password1|Увімкнено PIN/пароль
+restore_with_pin_password2|Вимкніть PIN/пароль перед відновленням
+restore_with_pin1|Увімкнено PIN
+restore_with_pin2|Вимкніть PIN перед відновленням
+restore_with_pattern1|Увімкнено графічний ключ
+restore_with_pattern2|Вимкніть графічний ключ перед відновленням
+reboot_after_restore|Після першого запуску Android бажано перезавантажити ще раз.

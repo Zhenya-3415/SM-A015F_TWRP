@@ -69,3 +69,13 @@ def russian(s):
             s = s.replace('</resources>', f'\t{line}\n\t</resources>')
     return s
 edit('gui/theme/common/languages/ru.xml', russian)
+
+# 4. Other languages: patches/<lang>.txt, one "key|text" per line
+import glob, os
+here = os.path.dirname(os.path.abspath(__file__))
+for table in glob.glob(f'{here}/*.txt'):
+    lang = os.path.basename(table)[:-4]
+    RU = dict(l.split('|', 1) for l in open(table, encoding='utf8').read().splitlines() if l)
+    target = glob.glob(f'{R}/gui/theme/**/languages/{lang}.xml', recursive=True)
+    assert len(target) == 1, lang
+    edit(os.path.relpath(target[0], R), russian)

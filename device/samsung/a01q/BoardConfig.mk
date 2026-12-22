@@ -87,5 +87,5 @@ BOARD_SUPER_PARTITION_SIZE := 3949985792
 
 # Status bar: the notch hides the default centred clock; battery is read from sysfs (no health HAL)
 TW_USE_LEGACY_BATTERY_SERVICES := true
-TW_CUSTOM_CLOCK_POS := 260
-TW_CUSTOM_BATTERY_POS := 730
+TW_CUSTOM_CLOCK_POS := 640
+TW_CUSTOM_BATTERY_POS := 820
