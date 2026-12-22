@@ -69,3 +69,12 @@ def russian(s):
             s = s.replace('</resources>', f'\t{line}\n\t</resources>')
     return s
 edit('gui/theme/common/languages/ru.xml', russian)
+
+# 4. Only English and Russian
+import glob, os
+removed = 0
+for f in glob.glob(f'{R}/gui/theme/**/languages/*.xml', recursive=True):
+    if os.path.basename(f) not in ('en.xml', 'ru.xml'):
+        os.remove(f)
+        removed += 1
+assert removed, 'no extra languages found'
