@@ -61,6 +61,8 @@ jobs:
           rm -rf "$HOME/twrp/external/magisk-prebuilt"
           git clone --depth 1 -b android-11 --recurse-submodules --shallow-submodules \
             https://github.com/TeamWin/external_magisk-prebuilt "$HOME/twrp/external/magisk-prebuilt"
+          # upstream hardcodes system/lib64; this recovery is 32-bit
+          sed -i 's#/system/lib64$#/system/lib#' "$HOME/twrp/external/magisk-prebuilt/resetprop/Android.mk"
 
       - name: Build recovery
         if: env.BUILD == 'true'
