@@ -840,3 +840,149 @@ FM_STR = {'addon_p1': ('Files partition:', 'Раздел для файлов:'),
 for lang, col in (('en', 0), ('ru', 1)):
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>',
          ''.join(f'\t<string name="{k}">{escape(v[col])}</string>\n' for k, v in FM_STR.items()) + '\t</resources>'))
+
+# 15. Paste over an existing item: compare both, confirm with a swipe, then replace
+FMR_CPP = r'''
+static void fm_count(const std::string& p, long long& files, long long& bytes)
+{
+	struct stat st;
+	if (lstat(p.c_str(), &st) != 0)
+		return;
+	if (!S_ISDIR(st.st_mode)) {
+		files++;
+		if (S_ISREG(st.st_mode))
+			bytes += st.st_size;
+		return;
+	}
+	DIR* d = opendir(p.c_str());
+	if (!d)
+		return;
+	while (dirent* e = readdir(d)) {
+		std::string n = e->d_name;
+		if (n != "." && n != "..")
+			fm_count(p + "/" + n, files, bytes);
+	}
+	closedir(d);
+}
+
+static void fm_stat_vars(const std::string& path, const std::string& prefix)
+{
+	long long files = 0, bytes = 0;
+	fm_count(path, files, bytes);
+	char size[32];
+	if (bytes >= 1048576)
+		snprintf(size, sizeof(size), "%.1f MB", bytes / 1048576.0);
+	else
+		snprintf(size, sizeof(size), "%.1f KB", bytes / 1024.0);
+	DataManager::SetValue(prefix + "_n", std::to_string(files));
+	DataManager::SetValue(prefix + "_size", std::string(size));
+}
+
+static bool fm_inside(const std::string& path, const std::string& folder)
+{
+	return (path + "/").compare(0, folder.size() + 1, folder + "/") == 0;
+}
+
+static std::string fm_destination(const std::string& from)
+{
+	std::string path = DataManager::GetStrValue("tw_filename1");
+	std::string target = fm_isdir(path) ? path : DataManager::GetStrValue("tw_file_location1");
+	return (target == "/" ? "" : target) + "/" + from.substr(from.find_last_of('/') + 1);
+}
+
+int GUIAction::fmpaste(std::string arg __unused)
+{
+	std::string from = DataManager::GetStrValue("tw_fm_clip");
+	struct stat st;
+	if (from.empty() || lstat(from.c_str(), &st) != 0) {
+		gui_changePage("fm_paste");
+		return 0;
+	}
+	std::string to = fm_destination(from);
+	DataManager::SetValue("tw_fm_to", to);
+	fm_stat_vars(from, "tw_fm_new");
+	if (lstat(to.c_str(), &st) != 0) {
+		gui_changePage("fm_paste");
+		return 0;
+	}
+	fm_stat_vars(to, "tw_fm_old");
+	gui_changePage("fm_replace");
+	return 0;
+}
+
+// The new copy is made first; the old item is removed only after it succeeded
+static int fm_replace()
+{
+	std::string from = DataManager::GetStrValue("tw_fm_clip");
+	std::string to = DataManager::GetStrValue("tw_fm_to");
+	struct stat st;
+	if (from.empty() || lstat(from.c_str(), &st) != 0 || lstat(to.c_str(), &st) != 0) {
+		gui_print("Источник или цель не найдены\n");
+		return 1;
+	}
+	if (to.find_last_of('/') == 0 || fm_inside(from, to) || fm_inside(to, from)) {
+		gui_print("Нельзя заменить: корневая папка или одно лежит внутри другого\n");
+		return 1;
+	}
+	std::string tmp = to + ".twrp_new", old = to + ".twrp_old";
+	if (lstat(tmp.c_str(), &st) == 0 || lstat(old.c_str(), &st) == 0) {
+		gui_print("Сначала уберите остатки прошлой замены: %s\n", to.c_str());
+		return 1;
+	}
+	if (fm_run({"cp", "-a", "--", from, tmp}) != 0) {
+		fm_run({"rm", "-rf", "--", tmp});
+		gui_print("Копирование не удалось (мало места?). Старое не тронуто\n");
+		return 1;
+	}
+	if (rename(to.c_str(), old.c_str()) != 0 || rename(tmp.c_str(), to.c_str()) != 0) {
+		rename(old.c_str(), to.c_str());
+		gui_print("Замена не удалась. Проверьте %s\n", to.c_str());
+		return 1;
+	}
+	return fm_run({"rm", "-rf", "--", old});
+}
+'''
+edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmpaste(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmpaste);'))
+edit('gui/action.cpp', sub1('int GUIAction::fmperms(', FMR_CPP.lstrip('\n') + '\nint GUIAction::fmperms('))
+edit('gui/action.cpp', sub1('if (arg == "delete") {', 'if (arg == "replace") {\n\t\tstatus = fm_replace();\n\t} else if (arg == "delete") {'))
+
+def swipe_fm(op, title):
+    acts = ''.join(f'<action function="set">{k}={v}</action>' for k, v in (
+        ('tw_back', 'filemanagerlist'), ('tw_action', 'fm'), ('tw_action_param', op), ('tw_action_text1', title),
+        ('tw_action_text2', ''), ('tw_complete_text1', title), ('tw_has_action2', '0')))
+    return (f'<slider><text>{{@swipe_to_confirm=Swipe to Confirm}}</text><actions>{acts}'
+            '<action function="page">action_page</action></actions></slider>\n')
+
+def line(y, text, style='text_m'):
+    return f'<text style="{style}"><placement x="%indent%" y="{y}"/><text>{text}</text></text>\n'
+
+def paste_ui(s):
+    i = s.index('<page name="filemanageroptions">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    k = page.index('<text>{@fmx_paste=Paste}</text>')
+    a = page.index('<actions>', k)
+    b = page.index('</actions>', a) + len('</actions>')
+    page = page[:a] + '<action function="fmpaste"></action>' + page[b:]
+    name = '{@fmx_files_word=files}'
+    pages = ('<page name="fm_paste">\n' + head(FM, '{@fmx_paste=Paste}')
+             + line('%row2_y%', '%tw_fm_clip%') + line('%row5_y%', '%tw_fm_new_n% ' + name + ', %tw_fm_new_size%')
+             + swipe_fm('paste', '{@fmx_paste=Paste}') + nav('filemanageroptions') + '</page>\n'
+             + '<page name="fm_replace">\n' + head(FM, '{@fmx_replace=Replace?}')
+             + line('%row2_y%', '%tw_fm_to%')
+             + line('%row5_y%', '{@fmx_old=Existing:}', 'text_m_accent')
+             + line('%row6_y%', '%tw_fm_old_n% ' + name + ', %tw_fm_old_size%')
+             + line('%row8_y%', '{@fmx_new=Replace with:}', 'text_m_accent')
+             + line('%row9_y%', '%tw_fm_new_n% ' + name + ', %tw_fm_new_size%')
+             + line('%row11_y%', '{@fmx_gone=The existing item will be removed entirely.}', 'text_m_fail')
+             + swipe_fm('replace', '{@fmx_replace=Replace?}') + nav('filemanageroptions') + '</page>\n')
+    return s[:i] + page + '</page>\n' + pages + s[j + len('</page>'):]
+edit('gui/theme/common/portrait.xml', paste_ui)
+
+FMR_STR = {'fmx_files_word': ('files', 'файлов'), 'fmx_replace': ('Replace?', 'Заменить?'),
+           'fmx_old': ('Existing:', 'Исходная (сейчас здесь):'), 'fmx_new': ('Replace with:', 'Заменить на:'),
+           'fmx_gone': ('The existing item will be removed entirely.', 'Старое будет удалено полностью.')}
+for lang, col in (('en', 0), ('ru', 1)):
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>',
+         ''.join(f'\t<string name="{k}">{escape(v[col])}</string>\n' for k, v in FMR_STR.items()) + '\t</resources>'))
