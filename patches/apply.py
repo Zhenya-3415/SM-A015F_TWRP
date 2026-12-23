@@ -331,3 +331,105 @@ ADDON_EN = {'addon_internal': 'Internal', 'addon_card': 'SD card', 'addon_instal
             'addon_lost2': 'Later changes to them will be lost.', 'addon_swipe_back': 'Swipe to Roll back'}
 edit('gui/theme/common/languages/en.xml', lambda s: s.replace('</resources>',
      ''.join(f'\t<string name="{k}">{escape(v)}</string>\n' for k, v in ADDON_EN.items()) + '\t</resources>'))
+
+# 8. Time zones: current DST rules for every region (POSIX signs are inverted)
+US, EU = ',M3.2.0,M11.1.0', ',M3.5.0,M10.5.0/3'
+ZONES = [  # value "standard;dst", English, Russian
+ ('SST11;', 'UTC-11 Pago Pago', 'UTC-11 Паго-Паго'),
+ ('HST10;', 'UTC-10 Hawaii', 'UTC-10 Гавайи'),
+ ('AKST9;AKDT' + US, 'UTC-9 Alaska', 'UTC-9 Аляска'),
+ ('PST8;PDT' + US, 'UTC-8 Los Angeles', 'UTC-8 Лос-Анджелес'),
+ ('MST7;MDT' + US, 'UTC-7 Denver', 'UTC-7 Денвер'),
+ ('MST7;', 'UTC-7 Phoenix', 'UTC-7 Финикс'),
+ ('CST6;CDT' + US, 'UTC-6 Chicago', 'UTC-6 Чикаго'),
+ ('CST6;', 'UTC-6 Mexico City', 'UTC-6 Мехико'),
+ ('EST5;EDT' + US, 'UTC-5 New York', 'UTC-5 Нью-Йорк'),
+ ('PET5;', 'UTC-5 Bogota, Lima', 'UTC-5 Богота, Лима'),
+ ('AST4;ADT' + US, 'UTC-4 Halifax', 'UTC-4 Галифакс'),
+ ('CLT4;CLST,M9.1.6/24,M4.1.6/24', 'UTC-4 Santiago', 'UTC-4 Сантьяго'),
+ ('VET4;', 'UTC-4 Caracas', 'UTC-4 Каракас'),
+ ('NST3:30;NDT' + US, 'UTC-3:30 Newfoundland', 'UTC-3:30 Ньюфаундленд'),
+ ('BRT3;', 'UTC-3 Brazil, Argentina', 'UTC-3 Бразилия, Аргентина'),
+ ('FNT2;', 'UTC-2 South Georgia', 'UTC-2 Южная Георгия'),
+ ('AZOT1;AZOST,M3.5.0/0,M10.5.0/1', 'UTC-1 Azores', 'UTC-1 Азоры'),
+ ('CVT1;', 'UTC-1 Cape Verde', 'UTC-1 Кабо-Верде'),
+ ('GMT0;BST,M3.5.0/1,M10.5.0', 'UTC+0 London, Lisbon', 'UTC+0 Лондон, Лиссабон'),
+ ('UTC0;', 'UTC+0 Reykjavik', 'UTC+0 Рейкьявик'),
+ ('CET-1;CEST' + EU, 'UTC+1 Amsterdam, Berlin, Paris', 'UTC+1 Амстердам, Берлин, Париж'),
+ ('WAT-1;', 'UTC+1 Lagos', 'UTC+1 Лагос'),
+ ('EET-2;EEST,M3.5.0/3,M10.5.0/4', 'UTC+2 Athens, Kyiv', 'UTC+2 Афины, Киев'),
+ ('EET-2;EEST,M4.5.5/0,M10.5.4/24', 'UTC+2 Cairo', 'UTC+2 Каир'),
+ ('IST-2;IDT,M3.4.4/26,M10.5.0', 'UTC+2 Jerusalem', 'UTC+2 Иерусалим'),
+ ('SAST-2;', 'UTC+2 Kaliningrad, South Africa', 'UTC+2 Калининград, ЮАР'),
+ ('MSK-3;', 'UTC+3 Moscow, Minsk, Istanbul', 'UTC+3 Москва, Минск, Стамбул'),
+ ('IRST-3:30;', 'UTC+3:30 Tehran', 'UTC+3:30 Тегеран'),
+ ('GST-4;', 'UTC+4 Samara, Dubai, Tbilisi', 'UTC+4 Самара, Дубай, Тбилиси'),
+ ('AFT-4:30;', 'UTC+4:30 Kabul', 'UTC+4:30 Кабул'),
+ ('PKT-5;', 'UTC+5 Yekaterinburg, Astana', 'UTC+5 Екатеринбург, Астана'),
+ ('IST-5:30;', 'UTC+5:30 India', 'UTC+5:30 Индия'),
+ ('NPT-5:45;', 'UTC+5:45 Nepal', 'UTC+5:45 Непал'),
+ ('OMST-6;', 'UTC+6 Omsk, Bishkek, Dhaka', 'UTC+6 Омск, Бишкек, Дакка'),
+ ('MMT-6:30;', 'UTC+6:30 Yangon', 'UTC+6:30 Янгон'),
+ ('ICT-7;', 'UTC+7 Krasnoyarsk, Bangkok', 'UTC+7 Красноярск, Бангкок'),
+ ('HKT-8;', 'UTC+8 Irkutsk, Beijing', 'UTC+8 Иркутск, Пекин'),
+ ('JST-9;', 'UTC+9 Yakutsk, Tokyo, Seoul', 'UTC+9 Якутск, Токио, Сеул'),
+ ('ACST-9:30;', 'UTC+9:30 Darwin', 'UTC+9:30 Дарвин'),
+ ('ACST-9:30;ACDT,M10.1.0,M4.1.0/3', 'UTC+9:30 Adelaide', 'UTC+9:30 Аделаида'),
+ ('AEST-10;', 'UTC+10 Vladivostok, Brisbane', 'UTC+10 Владивосток, Брисбен'),
+ ('AEST-10;AEDT,M10.1.0,M4.1.0/3', 'UTC+10 Sydney', 'UTC+10 Сидней'),
+ ('SBT-11;', 'UTC+11 Magadan, Solomons', 'UTC+11 Магадан, Соломоновы о-ва'),
+ ('NZST-12;NZDT,M9.5.0,M4.1.0/3', 'UTC+12 Auckland', 'UTC+12 Окленд'),
+ ('FJT-12;', 'UTC+12 Kamchatka, Fiji', 'UTC+12 Камчатка, Фиджи'),
+ ('WSST-13;', 'UTC+13 Samoa', 'UTC+13 Самоа'),
+]
+def zones(s):
+    i = s.index('<data name="tw_time_zone_guisel"/>')
+    i = s.index('<listitem', i)
+    j = s.index('</listbox>', i)
+    items = ''.join(f'<listitem name="{{@tz{n}={escape(en)}}}">{v}</listitem>\n' for n, (v, en, ru) in enumerate(ZONES))
+    return s[:i] + items + s[j:]
+edit('gui/theme/common/portrait.xml', zones)
+for lang, col in (('en', 1), ('ru', 2)):
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>',
+         ''.join(f'\t<string name="tz{n}">{escape(z[col])}</string>\n' for n, z in enumerate(ZONES)) + '\t</resources>'))
+
+# 9. Addon description on its own screen instead of the console
+ROWS = 18
+edit('gui/action.cpp', sub1('''		char line[512];
+		while (fgets(line, sizeof(line), fp))
+			gui_print("%s", line);
+		pclose(fp);
+	}''', '''		char line[2048];
+		while (fgets(line, sizeof(line), fp)) {
+			std::string text(line);
+			while (!text.empty() && text[text.size() - 1] == '\\n')
+				text.erase(text.size() - 1);
+			if (text.compare(0, 3, "---") == 0)
+				continue;
+			// wrap to 38 characters, counting UTF-8 characters rather than bytes
+			do {
+				size_t pos = 0, chars = 0, space = 0;
+				while (pos < text.size() && chars < 38) {
+					if (text[pos] == ' ') space = pos;
+					pos++;
+					while (pos < text.size() && (text[pos] & 0xC0) == 0x80) pos++;
+					chars++;
+				}
+				size_t cut = pos < text.size() && space ? space : pos;
+				if (row < 18)
+					DataManager::SetValue("tw_addon_d" + std::to_string(row++), text.substr(0, cut));
+				text.erase(0, cut < text.size() && text[cut] == ' ' ? cut + 1 : cut);
+			} while (!text.empty());
+		}
+		pclose(fp);
+	}
+	while (row < 18)
+		DataManager::SetValue("tw_addon_d" + std::to_string(row++), "");'''))
+edit('gui/action.cpp', sub1('FILE* fp = popen(("sh /system/bin/addonctl info', 'int row = 0;\n\tFILE* fp = popen(("sh /system/bin/addonctl info'))
+def description(s):
+    i = s.index('<page name="addon_view">')
+    k = s.index('<template name="console"/>', i)
+    rows = ''.join(f'<text style="text_m"><placement x="%indent%" y="{330 + n * 52}"/><text>%tw_addon_d{n}%</text></text>\n'
+                   for n in range(ROWS))
+    return s[:k] + rows + s[k + len('<template name="console"/>'):]
+edit('gui/theme/common/portrait.xml', description)
