@@ -122,3 +122,95 @@ edit('prebuilt/Android.mk', lambda s: re.sub(r'^.*(/system/bin/minadbd|/libminad
 for lang, label in (('en', 'Addons'), ('ru', 'Аддоны')):
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
         '</resources>', f'\t<string name="addons_btn">{label}</string>\n\t</resources>'))
+
+# 6. Addons menu (engine: /system/bin/addonctl in the device tree)
+def btn(label, x, y, acts, style='main_button_half_height'):
+    a = ''.join(f'<action function="{f}">{v}</action>' for f, v in acts)
+    return f'<button style="{style}"><placement x="{x}" y="{y}"/><text>{label}</text><actions>{a}</actions></button>\n'
+
+def nav(back):
+    return ''.join(f'<action><touch key="{k}"/><action function="page">{p}</action></action>\n'
+                   for k, p in (('back', back), ('home', 'main')))
+
+def head(title, sub=''):
+    return ('<template name="page"/>\n'
+            f'<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{title}</text></text>\n'
+            f'<text style="text_m"><placement x="%col1_x_header%" y="%row4_header_y%"/><text>{sub}</text></text>\n')
+
+def confirm(cmd, title, warn1, warn2, swipe):
+    pairs = [('tw_back', 'addon_view'), ('tw_action', 'terminalcommand'), ('tw_action_param', cmd),
+             ('tw_text1', title), ('tw_text2', warn1), ('tw_text3', warn2), ('tw_text4', ''),
+             ('tw_action_text1', title), ('tw_action_text2', ''), ('tw_complete_text1', title),
+             ('tw_has_action2', '0'), ('tw_has_cancel', '0'), ('tw_slider_text', swipe),
+             ('tw_terminal_location', '/tmp')]
+    return [('set', f'{k}={v}') for k, v in pairs] + [('page', 'confirm_action')]
+
+def folder(label, path, x):
+    return btn(label, x, '%row21a_y%', [('set', f'tw_addon_dir={path}'), ('page', 'addons')])
+
+pages = '<page name="addons">\n' + head('{@addons_btn=Addons}', '%tw_addon_dir%') + '''
+<fileselector>
+<placement x="%indent%" y="%row2_y%" w="%content_width%" h="%fileselector_filemanager_height%"/>
+<filter folders="0" files="1" extn=".zip"/>
+<path name="tw_addon_dir" default="/sdcard/usr_addons"/>
+<data name="tw_addon_zip"/>
+<selection name="tw_addon_name"/>
+</fileselector>
+''' + folder('{@addon_internal=Internal}', '/sdcard/usr_addons', '%indent%') \
+  + folder('{@addon_card=SD card}', '/external_sd/usr_addons', '%center_x%') \
+  + btn('{@addon_format=Prepare card}', '%center_x%', '%row3_header_y%',
+        [('set', 'tw_addon_stock_mb=1024'), ('page', 'addon_card')]) + '''
+<action><condition var1="tw_addon_zip" op="modified"/><actions>
+<action function="set">tw_terminal_location=/tmp</action>
+<action function="terminalcommand">sh /system/bin/addonctl info '%tw_addon_zip%'</action>
+<action function="page">addon_view</action>
+</actions></action>
+''' + nav('main') + '</page>\n'
+
+pages += '<page name="addon_view">\n' + head('%tw_addon_name%') + '<template name="console"/>\n' \
+  + btn('{@back_btn=Back}', '%indent%', '%row18a_y%', [('page', 'addons')]) \
+  + btn('{@addon_install=Install}', '%center_x%', '%row18a_y%', confirm(
+        "sh /system/bin/addonctl install '%tw_addon_zip%'", '{@addon_install=Install}',
+        '{@addon_warn1=Third-party addon with full access.}',
+        '{@addon_warn2=Undeclared changes cannot be undone.}', '{@addon_swipe=Swipe to Install}')) \
+  + btn('{@addon_rollback=Roll back}', '%center_x%', '%row21a_y%', confirm(
+        "sh /system/bin/addonctl rollback '%tw_addon_zip%'", '{@addon_rollback=Roll back}',
+        '{@addon_lost1=Restore the saved partitions?}',
+        '{@addon_lost2=Later changes to them will be lost.}', '{@addon_swipe_back=Swipe to Roll back}')) \
+  + nav('addons') + '</page>\n'
+
+pages += '<page name="addon_card">\n' + head('{@addon_format=Prepare card}') + '''
+<text style="text_m_accent"><placement x="%center_x%" y="%row2_y%" placement="5"/><text>{@addon_erase=ALL files on the card will be erased!}</text></text>
+<slidervalue><placement x="%indent%" y="%row5_y%" w="%content_width%"/><text>{@addon_size=Backup partition, MB:}</text><data variable="tw_addon_stock_mb" min="512" max="4096"/></slidervalue>
+''' + btn('{@addon_next=Next}', '%center_x%', '%row18a_y%', confirm(
+        'sh /system/bin/addonctl card %tw_addon_stock_mb%', '{@addon_format=Prepare card}',
+        '{@addon_erase=ALL files on the card will be erased!}', '', '{@addon_swipe_erase=Swipe to erase}')) \
+  + nav('addons') + '</page>\n'
+
+def addons_ui(s):
+    a = '<text>{@addons_btn=Addons}</text>\n'
+    assert s.count(a) == 1
+    s = s.replace(a, a + '<action function="page">addons</action>\n')
+    return s.replace('<page name="fixcontexts">', pages + '<page name="fixcontexts">', 1)
+edit('gui/theme/common/portrait.xml', addons_ui)
+
+# the terminal action always reported success; use the command's exit status
+edit('gui/action.cpp', lambda s: s.replace(
+    '\t\t\tfclose(fp);\n\t\t}\n\t\tDataManager::SetValue("tw_operation_status", 0);',
+    '\t\t\top_status = pclose(fp) == 0 ? 0 : 1;\n\t\t}\n\t\tDataManager::SetValue("tw_operation_status", op_status);').replace(
+    '\t\tif (fp == NULL) {\n\t\t\tLOGERR("Error opening command to run (%s).\\n", strerror(errno));\n\t\t} else {',
+    '\t\tif (fp == NULL) {\n\t\t\tLOGERR("Error opening command to run (%s).\\n", strerror(errno));\n\t\t\top_status = 1;\n\t\t} else {'))
+
+ADDON_RU = {
+ 'addon_internal': 'Память', 'addon_card': 'Карта', 'addon_format': 'Разметка карты',
+ 'addon_install': 'Установить', 'addon_rollback': 'Откатить',
+ 'addon_warn1': 'Сторонний аддон с полными правами.', 'addon_warn2': 'Незаявленные изменения не откатить.',
+ 'addon_swipe': 'Свайп для установки', 'addon_lost1': 'Восстановить сохранённые разделы?',
+ 'addon_lost2': 'Более поздние изменения пропадут.', 'addon_swipe_back': 'Свайп для отката',
+ 'addon_erase': 'ВСЕ файлы на карте будут удалены!', 'addon_size': 'Раздел бэкапов, МБ:',
+ 'addon_next': 'Далее', 'addon_swipe_erase': 'Свайп для стирания',
+}
+def addon_strings(s):
+    add = ''.join(f'\t<string name="{k}">{escape(v)}</string>\n' for k, v in ADDON_RU.items())
+    return s.replace('</resources>', add + '\t</resources>')
+edit('gui/theme/common/languages/ru.xml', addon_strings)

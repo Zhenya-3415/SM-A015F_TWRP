@@ -1,0 +1,10 @@
+#!/sbin/sh
+say() { echo "ui_print $*" >&$FD; }
+FD=$2
+for V in /dev/block/by-name/vbmeta /dev/block/bootdevice/by-name/vbmeta; do [ -e $V ] && break; done
+[ "$(dd if=$V bs=1 count=4 2>/dev/null)" = AVB0 ] || { say "Это не vbmeta"; exit 1; }
+blockdev --setrw $V
+printf '\003' | dd of=$V bs=1 seek=123 conv=notrunc 2>/dev/null || exit 1
+sync
+[ "$(dd if=$V bs=1 skip=123 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')" = 3 ] || { say "Флаг не записался"; exit 1; }
+say "Проверка AVB отключена"

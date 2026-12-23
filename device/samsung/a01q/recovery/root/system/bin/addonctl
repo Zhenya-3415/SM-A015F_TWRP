@@ -1,0 +1,133 @@
+#!/system/bin/sh
+# Addon engine: info | install | rollback <zip>, card <backup size MB>
+T=${ADDON_TMP:-/tmp/addon}
+S=${ADDON_STOCK:-/tmp/stock}
+CARD=/dev/block/mmcblk1
+ALLOWED="boot dtbo vbmeta vendor system product"
+die() { echo "ОШИБКА: $*"; exit 1; }
+sum() { sha256sum "$1" | cut -d' ' -f1; }
+prop() { sed -n "s/^$1=//p" $T/addon.prop | head -n1 | tr -d '\r'; }
+
+load() {
+  [ -f "$ZIP" ] || die "файл не найден"
+  rm -rf $T; mkdir -p $T
+  unzip -p "$ZIP" addon.prop > $T/addon.prop 2>/dev/null
+  [ -s $T/addon.prop ] || die "в архиве нет addon.prop"
+  [ "$(prop device)" = a01q ] || die "аддон не для a01q"
+  ID=$(basename "$ZIP" .zip | tr -c 'A-Za-z0-9._\n-' _)
+  PARTS=$(prop partitions | tr ',' ' ')
+  for p in $PARTS; do
+    case " $ALLOWED " in *" $p "*) ;; *) die "раздел $p не поддерживается";; esac
+  done
+}
+
+dev() {
+  if [ -n "$ADDON_DEVDIR" ]; then echo "$ADDON_DEVDIR/$1"; return; fi
+  for d in /dev/block/mapper/$1 /dev/block/by-name/$1 /dev/block/bootdevice/by-name/$1; do
+    [ -e $d ] && { echo $d; return; }
+  done
+}
+
+size() { if [ -b "$1" ]; then blockdev --getsize64 "$1"; else wc -c < "$1"; fi; }
+
+stock() {
+  [ -n "$ADDON_STOCK" ] && return
+  sgdisk -i 2 $CARD 2>/dev/null | grep -q TWRP_STOCK || die "вставьте карту с разделом бэкапов (Аддоны > Разметка карты)"
+  mkdir -p $S
+  grep -q " $S " /proc/mounts || mount -t ext4 ${CARD}p2 $S || die "раздел бэкапов не монтируется"
+  chmod 700 $S
+}
+
+backup() {
+  mkdir -p $S/state
+  for p in $PARTS; do
+    d=$(dev $p); [ -n "$d" ] || die "раздел $p не найден"
+    if [ -f $S/$p.img ]; then
+      [ "$(sum $S/$p.img)" = "$(cat $S/$p.sha256)" ] || die "копия $p повреждена"
+      echo "Копия $p уже есть, не перезаписываю"
+      continue
+    fi
+    need=$(( $(size $d) / 1024 + 1024 ))
+    free=$(df -Pk $S | tail -n1 | tr -s ' ' | cut -d' ' -f4)
+    [ "$free" -gt "$need" ] || die "мало места для копии $p"
+    echo "Сохраняю $p..."
+    cp $d $S/$p.tmp || die "копирование $p не удалось"
+    h=$(sum $d)
+    [ "$(sum $S/$p.tmp)" = "$h" ] || die "копия $p не совпала с разделом"
+    echo "$h" > $S/$p.sha256
+    mv $S/$p.tmp $S/$p.img
+    chmod 600 $S/$p.img $S/$p.sha256
+  done
+  echo "$PARTS" > $S/state/$ID
+  sync
+}
+
+info() {
+  echo "----------------------------------------"
+  echo "$(prop name)  $(prop version)"
+  echo "Автор: $(prop author)"
+  printf '%b\n' "$(prop description)"
+  echo "Меняет разделы: ${PARTS:-нет}"
+  echo "СТОРОННИЙ аддон: работает с полными правами."
+  echo "Бэкапятся только заявленные разделы."
+  echo "SHA256: $(sum "$ZIP")"
+}
+
+install() {
+  [ -n "$PARTS" ] && { stock; backup; }
+  unzip -p "$ZIP" META-INF/com/google/android/update-binary > $T/ub || die "нет update-binary"
+  [ -s $T/ub ] || die "нет update-binary"
+  chmod 755 $T/ub
+  run=; [ "$(head -c 2 $T/ub)" = "#!" ] && run=sh
+  echo 1 > $T/rc
+  { $run $T/ub 3 1 "$ZIP" 2>&1; echo $? > $T/rc; } | while IFS= read -r l; do echo "${l#ui_print }"; done
+  sync
+  [ "$(cat $T/rc)" = 0 ] || die "установка не удалась. Если раздел изменён, нажмите Откатить"
+  echo "Готово"
+}
+
+rollback() {
+  stock
+  [ -f $S/state/$ID ] || die "аддон не устанавливался или не меняет разделы"
+  PARTS=$(cat $S/state/$ID)
+  # check everything before writing anything
+  for p in $PARTS; do
+    d=$(dev $p); [ -n "$d" ] || die "раздел $p не найден"
+    [ -f $S/$p.img ] && [ "$(sum $S/$p.img)" = "$(cat $S/$p.sha256)" ] || die "копия $p отсутствует или повреждена"
+    [ "$(size $d)" = "$(size $S/$p.img)" ] || die "размер $p изменился"
+  done
+  for p in $PARTS; do
+    d=$(dev $p)
+    echo "Восстанавливаю $p..."
+    [ -b $d ] && blockdev --setrw $d
+    dd if=$S/$p.img of=$d bs=1048576 conv=notrunc 2>/dev/null || die "запись $p не удалась"
+    sync
+    [ "$(sum $d)" = "$(cat $S/$p.sha256)" ] || die "$p не совпал после записи. НЕ перезагружайте, повторите откат"
+  done
+  rm $S/state/$ID
+  echo "Откат выполнен"
+}
+
+card() {
+  mb=$1
+  [ "$mb" -ge 512 ] 2>/dev/null || die "неверный размер"
+  [ "$(cat /sys/block/mmcblk1/device/type 2>/dev/null)" = SD ] || die "SD-карта не найдена"
+  total=$(( $(cat /sys/block/mmcblk1/size) / 2048 ))
+  [ $total -gt $((mb + 1024)) ] || die "карта слишком мала"
+  for m in $(grep '^/dev/block/mmcblk1' /proc/mounts | cut -d' ' -f2) /external_sd $S; do umount $m 2>/dev/null; done
+  grep -q mmcblk1 /proc/mounts && die "карта занята, ничего не изменено"
+  echo "Разметка карты..."
+  sgdisk --zap-all $CARD >/dev/null || die "sgdisk"
+  sgdisk -n 1:0:-${mb}M -t 1:0700 -n 2:0:0 -t 2:8300 -c 2:TWRP_STOCK $CARD >/dev/null || die "sgdisk"
+  blockdev --rereadpt $CARD; sleep 3
+  [ -b ${CARD}p2 ] || die "перезагрузите recovery и повторите"
+  if command -v mkexfatfs >/dev/null; then mkexfatfs ${CARD}p1; else mkfs.fat -F32 ${CARD}p1; fi || die "форматирование данных"
+  mke2fs -t ext4 -F -L TWRP_STOCK ${CARD}p2 >/dev/null || die "форматирование бэкапов"
+  echo "Готово. Перезагрузите recovery."
+}
+
+case "$1" in
+  card) card "$2" ;;
+  info|install|rollback) ZIP=$2; load; $1 ;;
+  *) die "неизвестная команда" ;;
+esac
