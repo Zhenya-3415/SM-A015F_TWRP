@@ -152,7 +152,7 @@ pages = '<page name="addons">\n' + head('{@addons_btn=Addons}', '%tw_addon_dir%'
 <fileselector>
 <placement x="%indent%" y="%row2_y%" w="%content_width%" h="%fileselector_filemanager_height%"/>
 <filter folders="0" files="1" extn=".zip"/>
-<path name="tw_addon_dir" default="/sdcard/usr_addons"/>
+<path name="tw_addon_dir" default="/external_sd/usr_addons"/>
 <data name="tw_addon_zip"/>
 <selection name="tw_addon_name"/>
 </fileselector>
@@ -189,7 +189,7 @@ edit('gui/action.cpp', lambda s: s.replace(
     '\t\tif (fp == NULL) {\n\t\t\tLOGERR("Error opening command to run (%s).\\n", strerror(errno));\n\t\t\top_status = 1;\n\t\t} else {'))
 
 ADDON_RU = {
- 'addon_internal': 'Память', 'addon_card': 'Карта',
+ 'addon_internal': 'Внутреннее хранилище', 'addon_card': 'SD-карта',
  'addon_install': 'Установить', 'addon_rollback': 'Откатить',
  'addon_warn1': 'Сторонний аддон с полными правами.', 'addon_warn2': 'Незаявленные изменения не откатить.',
  'addon_swipe': 'Свайп для установки', 'addon_lost1': 'Восстановить сохранённые разделы?',
@@ -243,7 +243,7 @@ edit('gui/action.cpp', sub1('PageManager::LoadLanguage(DataManager::GetStrValue(
 edit('twrp.cpp', sub1('std::to_string(lastVal) + "%" + charging;', 'std::to_string(lastVal) + "%";'))
 
 # status bar: a little lower, clock next to the temperature
-edit('gui/theme/portrait_hdpi/ui.xml', sub1('name="row1_header_y" value="{statusicons_align}"', 'name="row1_header_y" value="38"'))
+edit('gui/theme/portrait_hdpi/ui.xml', sub1('name="row1_header_y" value="{statusicons_align}"', 'name="row1_header_y" value="20"'))
 
 # Moscow has no daylight saving time
 edit('gui/theme/common/portrait.xml', sub1('>SAUST-3;SAUDT<', '>MSK-3;<'))
@@ -324,7 +324,7 @@ def sdpart(s):
     return s[:i] + page + s[j:]
 edit('gui/theme/common/portrait.xml', sdpart)
 
-ADDON_EN = {'addon_internal': 'Internal', 'addon_card': 'SD card', 'addon_install': 'Install',
+ADDON_EN = {'addon_internal': 'Internal storage', 'addon_card': 'SD card', 'addon_install': 'Install',
             'addon_rollback': 'Roll back', 'addon_stock': 'Use for backups (addons)',
             'addon_warn1': 'Third-party addon with full access.', 'addon_warn2': 'Undeclared changes cannot be undone.',
             'addon_swipe': 'Swipe to Install', 'addon_lost1': 'Restore the saved partitions?',
@@ -433,3 +433,410 @@ def description(s):
                    for n in range(ROWS))
     return s[:k] + rows + s[k + len('<template name="console"/>'):]
 edit('gui/theme/common/portrait.xml', description)
+
+# 10. Card: choose the file system of the first partition
+def sdpart2(s):
+    i = s.index('<page name="partsdcard">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    page = page.replace('tw_action_param=sh /system/bin/addonctl card %tw_sdext_size%',
+                        'tw_action_param=sh /system/bin/addonctl card %tw_sdext_size% %tw_sd_p1_fs%')
+    at = page.index('{@part_sd_ext_sz=')
+    a = page.rfind('<text style', 0, at)
+    b = page.index('</text>', page.index('</text>', at) + 1) + 7
+    label = page[a:b]
+    k = label.index('>') + 1
+    other = label[:k].replace('text_m_accent', 'text_m_accent') + '<condition var1="tw_sd_stock" var2="1"/>' \
+        + re.sub(r'<text>\{@part_sd_ext_sz=[^}]*\}</text>', '<text>{@addon_size=Backup partition size, MB:}</text>', label[k:])
+    page = page[:a] + label[:k] + '<condition var1="tw_sd_stock" var2="0"/>' + label[k:] + other + page[b:]
+    ui = ('<text style="text_m_accent"><placement x="%indent%" y="%row2_y%"/><text>{@addon_p1=Files partition:} %tw_sd_p1_fs%</text></text>\n'
+          + btn('FAT32', '%indent%', '%row3_y%', [('set', 'tw_sd_p1_fs=vfat')], 'button_quarter_width')
+          + btn('exFAT', '%btn4_col4_x%', '%row3_y%', [('set', 'tw_sd_p1_fs=exfat')], 'button_quarter_width')
+          + '<action><condition var1="tw_sd_p1_fs" var2=""/><action function="set">tw_sd_p1_fs=vfat</action></action>\n')
+    for key in ('@part_sd_lose', '@part_sd_undo'):
+        at = page.index(key)
+        st = page.rfind('<text style', 0, at)
+        en = page.index('</text>', page.index('</text>', at) + 1) + 7
+        warn = page[st:en].replace('%row2_y%', '%row18_y%').replace('%row3_y%', '%row19_y%')
+        page = page[:st] + page[en:] + warn
+    return s[:i] + page + ui + s[j:]
+edit('gui/theme/common/portrait.xml', sdpart2)
+edit('partitionmanager.cpp', sub1('Command = "mkfs.fat " + format_device + "1";',
+     'Command = (DataManager::GetStrValue("tw_sd_p1_fs") == "exfat" ? "mkexfatfs " : "mkfs.fat ") + format_device + "1";'))
+
+# 11. Change file system: ext4, FAT32, exFAT, F2FS only
+def fsonly(s):
+    for name in ('EXT2', 'EXT3'):
+        pat = re.compile(r'\s*<button style="main_button_half_height">(?:(?!</button>).)*?<text>%s</text>(?:(?!</button>).)*?tw_action=changefilesystem(?:(?!</button>).)*?</button>' % name, re.S)
+        s, n = pat.subn('', s)
+        assert n == 1, (name, n)
+    return s.replace('<text>FAT</text>', '<text>FAT32</text>')
+edit('gui/theme/common/portrait.xml', fsonly)
+
+# 12. Safety options are fixed: digests and free space checks always on, never reboot by itself
+def fixed(s):
+    for v in ('TW_DISABLE_FREE_SPACE_VAR', 'TW_SKIP_DIGEST_CHECK_VAR', 'TW_SKIP_DIGEST_GENERATE_VAR'):
+        s, n = re.subn(r'mPersist\.SetValue\(%s, "0"\);' % v, 'mConst.SetValue(%s, "0");' % v, s)
+        assert n == 1, v
+    return s.replace('mConst.SetValue(TW_DISABLE_FREE_SPACE_VAR, "0");',
+                     'mConst.SetValue(TW_DISABLE_FREE_SPACE_VAR, "0");\n\tmConst.SetValue(TW_INSTALL_REBOOT_VAR, "0");')
+edit('data.cpp', fixed)
+def nooptions(s):
+    total = 0
+    for tag in ('checkbox', 'listitem'):
+        pat = re.compile(r'[ \t]*<%s\b[^>]*>(?:(?!</%s>).)*?<data variable="(?:tw_install_reboot|tw_disable_free_space|tw_skip_digest_generate|tw_skip_digest_check)"/>(?:(?!</%s>).)*?</%s>\n' % ((tag,) * 4), re.S)
+        s, n = pat.subn('', s)
+        total += n
+    assert total >= 7, total
+    return s
+edit('gui/theme/common/portrait.xml', nooptions)
+
+# 13. Reload theme asks first
+def reload_confirm(s):
+    a = '<action function="reload"/>\n\t\t\t\t</listitem>'
+    assert s.count(a) == 1
+    s = s.replace(a, '<action function="page">reload_confirm</action>\n\t\t\t\t</listitem>')
+    page = ('<page name="reload_confirm">\n' + head('{@reload_theme_btn=Reload Theme}')
+            + '<slider><text>{@swipe_to_confirm=Swipe to Confirm}</text><action function="reload"/></slider>\n'
+            + nav('advanced') + '</page>\n')
+    return s.replace('<page name="fixcontexts">', page + '<page name="fixcontexts">', 1)
+edit('gui/theme/common/portrait.xml', reload_confirm)
+
+# 14. File manager: two columns of actions. Done in C++, so file names never pass through a shell
+FM_CPP = r'''
+static int fm_run(const std::vector<std::string>& args)
+{
+	std::vector<char*> argv;
+	for (size_t i = 0; i < args.size(); i++)
+		argv.push_back(const_cast<char*>(args[i].c_str()));
+	argv.push_back(NULL);
+	pid_t pid = fork();
+	if (pid == 0) {
+		execvp(argv[0], argv.data());
+		_exit(127);
+	}
+	int status = 0;
+	if (pid < 0 || waitpid(pid, &status, 0) < 0)
+		return 1;
+	return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : 1;
+}
+
+static bool fm_isdir(const std::string& p)
+{
+	struct stat st;
+	return lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int fm_chmod(const std::string& path, mode_t mode, bool dirs, bool files, bool top)
+{
+	struct stat st;
+	if (lstat(path.c_str(), &st) != 0 || S_ISLNK(st.st_mode))
+		return top ? 1 : 0;
+	int err = 0;
+	if (S_ISDIR(st.st_mode) && (dirs || files)) {
+		DIR* d = opendir(path.c_str());
+		if (!d)
+			return 1;
+		while (dirent* e = readdir(d)) {
+			std::string n = e->d_name;
+			if (n != "." && n != "..")
+				err |= fm_chmod(path + "/" + n, mode, dirs, files, false);
+		}
+		closedir(d);
+	}
+	if (top || (S_ISDIR(st.st_mode) ? dirs : files))
+		err |= chmod(path.c_str(), mode) != 0;
+	return err;
+}
+
+static void fm_search(const std::string& dir, const std::string& query, int depth, int& found,
+		std::vector<std::string>& trail, size_t& shown)
+{
+	DIR* d = opendir(dir.c_str());
+	if (!d)
+		return;
+	while (dirent* e = readdir(d)) {
+		std::string n = e->d_name;
+		if (n == "." || n == ".." || found >= 200)
+			continue;
+		std::string full = (dir == "/" ? "" : dir) + "/" + n;
+		if (full == "/proc" || full == "/sys" || full == "/dev")
+			continue;
+		bool isdir = fm_isdir(full);
+		std::string low = n;
+		for (size_t i = 0; i < low.size(); i++)
+			low[i] = tolower(low[i]);
+		if (low.find(query) != std::string::npos) {
+			for (; shown < trail.size(); shown++)
+				gui_print("%s%s/\n", std::string(shown * 2, ' ').c_str(), trail[shown].c_str());
+			gui_print("%s%s%s\n", std::string(trail.size() * 2, ' ').c_str(), n.c_str(), isdir ? "/" : "");
+			found++;
+		}
+		if (isdir && depth < 12) {
+			trail.push_back(n);
+			fm_search(full, query, depth + 1, found, trail, shown);
+			trail.pop_back();
+			if (shown > trail.size())
+				shown = trail.size();
+		}
+	}
+	closedir(d);
+}
+
+static std::string fm_json(const std::string& in)
+{
+	std::string out;
+	int depth = 0;
+	bool quoted = false;
+	for (size_t i = 0; i < in.size(); i++) {
+		char c = in[i];
+		if (quoted) {
+			out += c;
+			if (c == '\\' && i + 1 < in.size())
+				out += in[++i];
+			else if (c == '"')
+				quoted = false;
+			continue;
+		}
+		if (isspace((unsigned char)c))
+			continue;
+		if (c == '"')
+			quoted = true;
+		if (c == '}' || c == ']')
+			out += "\n" + std::string(2 * (depth > 0 ? --depth : 0), ' ');
+		out += c;
+		if (c == '{' || c == '[')
+			out += "\n" + std::string(2 * ++depth, ' ');
+		else if (c == ',')
+			out += "\n" + std::string(2 * depth, ' ');
+		else if (c == ':')
+			out += ' ';
+	}
+	return out;
+}
+
+static int fm_view(const std::string& path)
+{
+	struct stat st;
+	if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+		gui_print("Это не файл\n");
+		return 1;
+	}
+	std::ifstream f(path.c_str(), std::ios::binary);
+	std::string data(65536, '\0');
+	f.read(&data[0], data.size());
+	data.resize(f.gcount());
+	if (data.find('\0') != std::string::npos) {
+		gui_print("Это не текстовый файл\n");
+		return 1;
+	}
+	size_t first = data.find_first_not_of(" \t\r\n");
+	if (first != std::string::npos && (data[first] == '{' || data[first] == '['))
+		data = fm_json(data);
+	size_t start = 0, lines = 0;
+	while (start < data.size() && lines++ < 600) {
+		size_t end = data.find('\n', start);
+		if (end == std::string::npos)
+			end = data.size();
+		gui_print("%s\n", data.substr(start, end - start).c_str());
+		start = end + 1;
+	}
+	if (start < data.size() || st.st_size > 65536)
+		gui_print("--- показано только начало файла ---\n");
+	return 0;
+}
+
+int GUIAction::fmperms(std::string arg __unused)
+{
+	std::string path = DataManager::GetStrValue("tw_filename1");
+	struct stat st;
+	if (stat(path.c_str(), &st) != 0)
+		return 0;
+	const char* names[9] = {"ur", "uw", "ux", "gr", "gw", "gx", "or", "ow", "ox"};
+	for (int i = 0; i < 9; i++)
+		DataManager::SetValue(std::string("tw_perm_") + names[i], (st.st_mode & (0400 >> i)) ? 1 : 0);
+	char now[8];
+	snprintf(now, sizeof(now), "%o", st.st_mode & 07777);
+	DataManager::SetValue("tw_perm_now", now);
+	DataManager::SetValue("tw_perm_oct", "");
+	DataManager::SetValue("tw_perm_dirs", 0);
+	DataManager::SetValue("tw_perm_files", 0);
+	gui_changePage("fm_perms");
+	return 0;
+}
+
+int GUIAction::fm(std::string arg)
+{
+	operation_start("File manager");
+	std::string path = DataManager::GetStrValue("tw_filename1");
+	std::string dir = DataManager::GetStrValue("tw_file_location1");
+	std::string target = fm_isdir(path) ? path : dir;
+	std::string name = DataManager::GetStrValue("tw_fm_name");
+	bool badname = name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos;
+	// "/" and the folders directly in it are mount points: never removed or changed as a whole
+	bool root = path.empty() || path.find_last_of('/') == 0;
+	int status = 1;
+	struct stat st;
+
+	if (arg == "delete") {
+		if (root)
+			gui_print("Корневые папки удалять нельзя\n");
+		else
+			status = fm_run({"rm", "-rf", "--", path});
+	} else if (arg == "paste") {
+		std::string from = DataManager::GetStrValue("tw_fm_clip");
+		std::string to = (target == "/" ? "" : target) + "/" + from.substr(from.find_last_of('/') + 1);
+		if (from.empty() || lstat(from.c_str(), &st) != 0)
+			gui_print("Сначала нажмите Копировать\n");
+		else if (lstat(to.c_str(), &st) == 0)
+			gui_print("Уже существует, ничего не перезаписано: %s\n", to.c_str());
+		else if ((target + "/").compare(0, from.size() + 1, from + "/") == 0)
+			gui_print("Нельзя вставить папку в саму себя\n");
+		else
+			status = fm_run({"cp", "-a", "--", from, to});
+	} else if (arg == "rename") {
+		std::string to = path.substr(0, path.find_last_of('/') + 1) + name;
+		if (badname || root)
+			gui_print("Такое имя или объект переименовать нельзя\n");
+		else if (lstat(to.c_str(), &st) == 0)
+			gui_print("Уже существует: %s\n", to.c_str());
+		else
+			status = rename(path.c_str(), to.c_str()) != 0;
+	} else if (arg == "mkfile" || arg == "mkdir") {
+		std::string to = (target == "/" ? "" : target) + "/" + name;
+		if (badname)
+			gui_print("Недопустимое имя\n");
+		else if (arg == "mkdir")
+			status = mkdir(to.c_str(), 0755) != 0;
+		else {
+			int fd = open(to.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+			status = fd < 0;
+			if (fd >= 0)
+				close(fd);
+		}
+	} else if (arg == "chmod") {
+		std::string oct = DataManager::GetStrValue("tw_perm_oct");
+		const char* names[9] = {"ur", "uw", "ux", "gr", "gw", "gx", "or", "ow", "ox"};
+		mode_t mode = 0;
+		if (oct.empty()) {
+			for (int i = 0; i < 9; i++)
+				if (DataManager::GetIntValue(std::string("tw_perm_") + names[i]))
+					mode |= 0400 >> i;
+		} else {
+			mode = strtol(oct.c_str(), NULL, 8);
+		}
+		bool dirs = DataManager::GetIntValue("tw_perm_dirs"), files = DataManager::GetIntValue("tw_perm_files");
+		if (!oct.empty() && (oct.size() < 3 || oct.size() > 4 || oct.find_first_not_of("01234567") != std::string::npos))
+			gui_print("Нужно 3 или 4 цифры от 0 до 7\n");
+		else if (path == "/" || (root && (dirs || files)))
+			gui_print("Для корневых папок это запрещено\n");
+		else
+			status = fm_chmod(path, mode, dirs, files, true);
+	} else if (arg == "search") {
+		std::string query = name;
+		for (size_t i = 0; i < query.size(); i++)
+			query[i] = tolower(query[i]);
+		if (!query.empty()) {
+			int found = 0;
+			size_t shown = 0;
+			std::vector<std::string> trail;
+			gui_print("%s\n", target.c_str());
+			fm_search(target, query, 0, found, trail, shown);
+			gui_print("Найдено: %i%s\n", found, found >= 200 ? " (показаны первые)" : "");
+			status = 0;
+		}
+	} else if (arg == "view") {
+		status = fm_view(path);
+	}
+	if (status == 0 && arg != "view" && arg != "search")
+		gui_print("Готово\n");
+	operation_end(status);
+	return 0;
+}
+'''
+edit('gui/objects.hpp', sub1('int addonselect(std::string arg);', 'int addonselect(std::string arg);\n\tint fm(std::string arg);\n\tint fmperms(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(addonselect);', 'ADD_ACTION(addonselect);\n\t\tADD_ACTION(fmperms);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(terminalcommand);', 'ADD_ACTION(terminalcommand);\n\tADD_ACTION(fm);'))
+edit('gui/action.cpp', lambda s: '#include <ctype.h>\n#include <dirent.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#include <sys/wait.h>\n#include <fstream>\n#include <vector>\n' + s + FM_CPP)
+
+def confirm_fm(op, title, warn):
+    pairs = [('tw_back', 'filemanagerlist'), ('tw_action', 'fm'), ('tw_action_param', op), ('tw_text1', title),
+             ('tw_text2', '%tw_filename1%'), ('tw_text3', warn), ('tw_text4', ''), ('tw_action_text1', title),
+             ('tw_action_text2', ''), ('tw_complete_text1', title), ('tw_has_action2', '0'), ('tw_has_cancel', '0'),
+             ('tw_slider_text', '{@swipe_to_confirm=Swipe to Confirm}')]
+    return [('set', f'{k}={v}') for k, v in pairs] + [('page', 'confirm_action')]
+
+def show_fm(op, title):
+    pairs = [('tw_back', 'filemanageroptions'), ('tw_action', 'fm'), ('tw_action_param', op),
+             ('tw_action_text1', title), ('tw_action_text2', ''), ('tw_complete_text1', title), ('tw_has_action2', '0')]
+    return [('set', f'{k}={v}') for k, v in pairs] + [('page', 'action_page')]
+
+def inp(var, maxlen, acts='', allow=''):
+    r = f' allow="{allow}"' if allow else ''
+    return (f'<input><placement x="%indent%" y="%row2_input_y%" w="%content_width%" h="%input_height%"/><text>%{var}%</text>'
+            f'<data name="{var}"/><restrict minlen="0" maxlen="{maxlen}"{r}/><actions>{acts}</actions></input>\n')
+
+FM = '{@fm_hdr=File Manager}'
+def options_page():
+    L, R_, y = '%indent%', '%center_x%', ['%row5_y%', '%row8_y%', '%row11_y%', '%row14_y%', '%row17_y%']
+    b = lambda label, x, row, acts: btn(label, x, y[row], acts)
+    return ('<page name="filemanageroptions">\n' + head(FM, '%tw_fm_type%')
+            + '<text style="text_m"><placement x="%indent%" y="%row2_y%"/><text>%tw_filename1%</text></text>\n'
+            + b('{@fmx_perms=Permissions}', L, 0, [('fmperms', '')])
+            + b('{@fmx_copy=Copy}', L, 1, [('set', 'tw_fm_clip=%tw_filename1%'), ('page', 'filemanagerlist')])
+            + b('{@fmx_paste=Paste}', L, 2, confirm_fm('paste', '{@fmx_paste=Paste}', '%tw_fm_clip%'))
+            + b('{@fmx_delete=Delete}', L, 3, confirm_fm('delete', '{@fmx_delete=Delete}', '{@fmx_forever=This cannot be undone!}'))
+            + b('{@fmx_create=Create}', R_, 0, [('set', 'tw_fm_name='), ('page', 'fm_create')])
+            + b('{@fmx_rename=Rename}', R_, 1, [('set', 'tw_fm_name='), ('page', 'fm_rename')])
+            + '<button style="main_button_half_height"><condition var1="tw_fm_isfolder" var2="1"/><placement x="%center_x%" y="%row11_y%"/><text>{@fm_open_terminal_btn=Open Terminal Here}</text><action function="changeterminal">%tw_filename1%</action></button>\n'
+            + '<button style="main_button_half_height"><condition var1="tw_fm_isfolder" var2="0"/><placement x="%center_x%" y="%row11_y%"/><text>{@fm_open_terminal_btn=Open Terminal Here}</text><action function="changeterminal">%tw_file_location1%</action></button>\n'
+            + b('{@fmx_search=Search}', R_, 3, [('set', 'tw_fm_name='), ('page', 'fm_search')])
+            + '<button style="main_button_half_height"><condition var1="tw_fm_isfolder" var2="0"/><placement x="%center_x%" y="%row17_y%"/><text>{@fmx_open=Open}</text><actions>'
+            + ''.join(f'<action function="{f}">{v}</action>' for f, v in show_fm('view', '{@fmx_open=Open}')) + '</actions></button>\n'
+            + nav('filemanagerlist') + '</page>')
+
+def fm_pages():
+    out = '<page name="fm_perms">\n' + head(FM, '{@fmx_perms=Permissions}: %tw_perm_now%')
+    for col, (x, t) in enumerate((('%indent%', 'R'), ('%btn4_col2_x%', 'W'), ('%btn4_col3_x%', 'X'))):
+        out += f'<text style="text_m_accent"><placement x="{x}" y="%row2_y%"/><text>{t}</text></text>\n'
+    for row, (who, label) in enumerate((('u', '{@fmx_owner=Owner}'), ('g', '{@fmx_group=Group}'), ('o', '{@fmx_other=Others}'))):
+        yy = 420 + row * 150
+        for x, bit in (('%indent%', 'r'), ('%btn4_col2_x%', 'w'), ('%btn4_col3_x%', 'x')):
+            out += f'<checkbox><placement x="{x}" y="{yy}"/><text></text><data variable="tw_perm_{who}{bit}"/></checkbox>\n'
+        out += f'<text style="text_m"><placement x="%btn4_col4_x%" y="{yy}"/><text>{label}</text></text>\n'
+    out += ('<text style="text_m"><placement x="%indent%" y="880"/><text>{@fmx_digits=Or digits:} %tw_perm_oct%</text></text>\n'
+            + btn('{@fmx_type=Enter digits}', '%indent%', '950', [('page', 'fm_digits')])
+            + '<checkbox><condition var1="tw_fm_isfolder" var2="1"/><placement x="%indent%" y="1130"/><text>{@fmx_dirs=Apply to all subfolders}</text><data variable="tw_perm_dirs"/></checkbox>\n'
+            + '<checkbox><condition var1="tw_fm_isfolder" var2="1"/><placement x="%indent%" y="1240"/><text>{@fmx_files=Apply to all files inside}</text><data variable="tw_perm_files"/></checkbox>\n'
+            + btn('{@fmx_apply=Apply}', '%center_x%', '%row21a_y%', confirm_fm('chmod', '{@fmx_perms=Permissions}', ''))
+            + nav('filemanageroptions') + '</page>\n')
+    out += ('<page name="fm_digits">\n' + head(FM, '{@fmx_digits=Or digits:}')
+            + inp('tw_perm_oct', 4, '<action function="page">fm_perms</action>', '01234567')
+            + '<template name="keyboardtemplate"/>\n' + nav('fm_perms') + '</page>\n')
+    for page, title, buttons in (
+            ('fm_create', '{@fmx_create=Create}', [('{@fmx_file=File}', '%indent%', show_fm('mkfile', '{@fmx_create=Create}')),
+                                                   ('{@fmx_folder=Folder}', '%center_x%', show_fm('mkdir', '{@fmx_create=Create}'))]),
+            ('fm_rename', '{@fmx_rename=Rename}', [('{@fmx_rename=Rename}', '%center_x%', confirm_fm('rename', '{@fmx_rename=Rename}', '%tw_fm_name%'))]),
+            ('fm_search', '{@fmx_search=Search}', [('{@fmx_search=Search}', '%center_x%', show_fm('search', '{@fmx_search=Search}'))])):
+        out += ('<page name="%s">\n' % page + head(FM, title) + inp('tw_fm_name', 128)
+                + ''.join(btn(l, x, '%row10_y%', a) for l, x, a in buttons)
+                + '<template name="keyboardtemplate"/>\n' + nav('filemanageroptions') + '</page>\n')
+    return out
+
+def fm_ui(s):
+    i = s.index('<page name="filemanageroptions">')
+    j = s.index('</page>', i) + len('</page>')
+    return s[:i] + options_page() + '\n' + fm_pages() + s[j:]
+edit('gui/theme/common/portrait.xml', fm_ui)
+
+FM_STR = {'addon_p1': ('Files partition:', 'Раздел для файлов:'), 'addon_size': ('Backup partition size, MB:', 'Раздел бэкапов, МБ:'),
+          'fmx_perms': ('Permissions', 'Права'), 'fmx_copy': ('Copy', 'Копировать'), 'fmx_paste': ('Paste', 'Вставить'),
+          'fmx_delete': ('Delete', 'Удалить'), 'fmx_forever': ('This cannot be undone!', 'Это нельзя отменить!'),
+          'fmx_create': ('Create', 'Создать'), 'fmx_rename': ('Rename', 'Переименовать'), 'fmx_search': ('Search', 'Поиск'),
+          'fmx_open': ('Open', 'Открыть'), 'fmx_owner': ('Owner', 'Владелец'), 'fmx_group': ('Group', 'Группа'),
+          'fmx_other': ('Others', 'Остальные'), 'fmx_digits': ('Or digits:', 'Или цифрами:'), 'fmx_type': ('Enter digits', 'Ввести цифры'),
+          'fmx_dirs': ('Apply to all subfolders', 'Ко всем вложенным папкам'), 'fmx_files': ('Apply to all files inside', 'Ко всем вложенным файлам'),
+          'fmx_apply': ('Apply', 'Применить'), 'fmx_file': ('File', 'Файл'), 'fmx_folder': ('Folder', 'Папку')}
+for lang, col in (('en', 0), ('ru', 1)):
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>',
+         ''.join(f'\t<string name="{k}">{escape(v[col])}</string>\n' for k, v in FM_STR.items()) + '\t</resources>'))

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Addon engine: info | install | rollback <zip>, card <backup size MB>
+# Addon engine: info | install | rollback <zip>, card <backup size MB> [vfat|exfat]
 T=${ADDON_TMP:-/tmp/addon}
 S=${ADDON_STOCK:-/tmp/stock}
 CARD=/dev/block/mmcblk1
@@ -32,7 +32,7 @@ size() { if [ -b "$1" ]; then blockdev --getsize64 "$1"; else wc -c < "$1"; fi; 
 
 stock() {
   [ -n "$ADDON_STOCK" ] && return
-  sgdisk -i 2 $CARD 2>/dev/null | grep -q TWRP_STOCK || die "вставьте карту с разделом бэкапов (Дополнительно > Разметка SD-карты)"
+  sgdisk --info=2 $CARD 2>/dev/null | grep -q TWRP_STOCK || die "вставьте карту с разделом бэкапов (Дополнительно > Разметка SD-карты)"
   mkdir -p $S
   grep -q " $S " /proc/mounts || mount -t ext4 ${CARD}p2 $S || die "раздел бэкапов не монтируется"
   chmod 700 $S
@@ -63,13 +63,15 @@ backup() {
 }
 
 info() {
-  echo "----------------------------------------"
-  echo "$(prop name)  $(prop version)"
+  echo "Название: $(prop name)"
+  echo "Версия: $(prop version)"
+  echo ""
   echo "Автор: $(prop author)"
-  printf '%b\n' "$(prop description)"
+  echo ""
+  printf 'Описание: %b\n' "$(prop description)"
+  echo ""
   echo "Меняет разделы: ${PARTS:-нет}"
-  echo "СТОРОННИЙ аддон: работает с полными правами."
-  echo "Бэкапятся только заявленные разделы."
+  echo ""
   echo "SHA256: $(sum "$ZIP")"
 }
 
@@ -119,16 +121,18 @@ card() {
   grep -q mmcblk1 /proc/mounts && die "карта занята, ничего не изменено"
   echo "Разметка карты..."
   sgdisk --zap-all $CARD >/dev/null || die "sgdisk"
-  sgdisk -n 1:0:-${mb}M -t 1:0700 -n 2:0:0 -t 2:8300 -c 2:TWRP_STOCK $CARD >/dev/null || die "sgdisk"
+  # recovery ships Android's sgdisk: long options only
+  sgdisk --new=1:0:-${mb}M --typecode=1:EBD0A0A2-B9E5-4433-87C0-68B6B72699C7 $CARD >/dev/null || die "sgdisk: первый раздел"
+  sgdisk --new=2:0:-0 --typecode=2:0FC63DAF-8483-4772-8E79-3D69D8477DE4 --change-name=2:TWRP_STOCK $CARD >/dev/null || die "sgdisk: раздел бэкапов"
   blockdev --rereadpt $CARD; sleep 3
   [ -b ${CARD}p2 ] || die "перезагрузите recovery и повторите"
-  if command -v mkexfatfs >/dev/null; then mkexfatfs ${CARD}p1; else mkfs.fat -F32 ${CARD}p1; fi || die "форматирование данных"
+  if [ "$2" = exfat ]; then mkexfatfs ${CARD}p1; else mkfs.fat ${CARD}p1; fi || die "форматирование данных"
   mke2fs -t ext4 -F -L TWRP_STOCK ${CARD}p2 >/dev/null || die "форматирование бэкапов"
   echo "Готово. Перезагрузите recovery."
 }
 
 case "$1" in
-  card) card "$2" ;;
+  card) card "$2" "$3" ;;
   info|install|rollback) ZIP=$2; load; $1 ;;
   *) die "неизвестная команда" ;;
 esac

@@ -96,6 +96,11 @@ jobs:
           for f in system/lib/libresetprop.so system/bin/hwservicemanager vendor/bin/qseecomd; do
             test -e "$root/$f" || { echo "::error::missing in ramdisk: $f"; exit 1; }
           done
+          missing=""
+          for c in sh basename blockdev cat chmod cp cut dd df grep head mkdir mount mv rm sed sha256sum sleep sync tail tr umount unzip sgdisk mke2fs mkfs.fat mkexfatfs; do
+            [ -e "$root/system/bin/$c" ] || [ -L "$root/system/bin/$c" ] || missing="$missing $c"
+          done
+          [ -z "$missing" ] || { echo "::error::commands used by addonctl are missing:$missing"; exit 1; }
           mkdir -p artifacts
           cp "$HOME/twrp/out/target/product/a01q/recovery.img" artifacts/
           test "$(stat -c%s artifacts/recovery.img)" -le 67108864
