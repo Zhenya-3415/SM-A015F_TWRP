@@ -871,11 +871,12 @@ static void fm_stat_vars(const std::string& path, const std::string& prefix)
 	fm_count(path, files, bytes);
 	char size[32];
 	if (bytes >= 1048576)
-		snprintf(size, sizeof(size), "%.1f MB", bytes / 1048576.0);
+		snprintf(size, sizeof(size), "%.1f", bytes / 1048576.0);
 	else
-		snprintf(size, sizeof(size), "%.1f KB", bytes / 1024.0);
+		snprintf(size, sizeof(size), "%.1f", bytes / 1024.0);
+	std::string unit = bytes >= 1048576 ? gui_lookup("fmx_mb", "MB") : gui_lookup("fmx_kb", "KB");
 	DataManager::SetValue(prefix + "_n", std::to_string(files));
-	DataManager::SetValue(prefix + "_size", std::string(size));
+	DataManager::SetValue(prefix + "_size", std::string(size) + " " + unit);
 }
 
 static bool fm_inside(const std::string& path, const std::string& folder)
@@ -901,7 +902,8 @@ int GUIAction::fmpaste(std::string arg __unused)
 	std::string to = fm_destination(from);
 	DataManager::SetValue("tw_fm_to", to);
 	fm_stat_vars(from, "tw_fm_new");
-	if (lstat(to.c_str(), &st) != 0) {
+	// Nothing to replace, or replacing is impossible: the plain paste reports why
+	if (lstat(to.c_str(), &st) != 0 || fm_inside(from, to) || fm_inside(to, from)) {
 		gui_changePage("fm_paste");
 		return 0;
 	}
@@ -939,7 +941,9 @@ static int fm_replace()
 		gui_print("Замена не удалась. Проверьте %s\n", to.c_str());
 		return 1;
 	}
-	return fm_run({"rm", "-rf", "--", old});
+	if (fm_run({"rm", "-rf", "--", old}) != 0)
+		gui_print("Заменено, но старую копию удалить не удалось: %s\n", old.c_str());
+	return 0;
 }
 '''
 edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmpaste(std::string arg);'))
@@ -980,7 +984,7 @@ def paste_ui(s):
     return s[:i] + page + '</page>\n' + pages + s[j + len('</page>'):]
 edit('gui/theme/common/portrait.xml', paste_ui)
 
-FMR_STR = {'fmx_files_word': ('files', 'файлов'), 'fmx_replace': ('Replace?', 'Заменить?'),
+FMR_STR = {'fmx_mb': ('MB', 'МБ'), 'fmx_kb': ('KB', 'КБ'), 'fmx_files_word': ('files', 'файлов'), 'fmx_replace': ('Replace?', 'Заменить?'),
            'fmx_old': ('Existing:', 'Исходная (сейчас здесь):'), 'fmx_new': ('Replace with:', 'Заменить на:'),
            'fmx_gone': ('The existing item will be removed entirely.', 'Старое будет удалено полностью.')}
 for lang, col in (('en', 0), ('ru', 1)):
