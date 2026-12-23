@@ -158,33 +158,20 @@ pages = '<page name="addons">\n' + head('{@addons_btn=Addons}', '%tw_addon_dir%'
 </fileselector>
 ''' + folder('{@addon_internal=Internal}', '/sdcard/usr_addons', '%indent%') \
   + folder('{@addon_card=SD card}', '/external_sd/usr_addons', '%center_x%') \
-  + btn('{@addon_format=Prepare card}', '%center_x%', '%row3_header_y%',
-        [('set', 'tw_addon_stock_mb=1024'), ('page', 'addon_card')]) + '''
-<action><condition var1="tw_addon_zip" op="modified"/><actions>
-<action function="set">tw_terminal_location=/tmp</action>
-<action function="terminalcommand">sh /system/bin/addonctl info '%tw_addon_zip%'</action>
-<action function="page">addon_view</action>
-</actions></action>
+  + '''
+<action><condition var1="tw_addon_zip" op="modified"/><actions><action function="addonselect"></action></actions></action>
 ''' + nav('main') + '</page>\n'
 
-pages += '<page name="addon_view">\n' + head('%tw_addon_name%') + '<template name="console"/>\n' \
+pages += '<page name="addon_view">\n' + head('%tw_addon_title%') + '<template name="console"/>\n' \
   + btn('{@back_btn=Back}', '%indent%', '%row18a_y%', [('page', 'addons')]) \
   + btn('{@addon_install=Install}', '%center_x%', '%row18a_y%', confirm(
-        "sh /system/bin/addonctl install '%tw_addon_zip%'", '{@addon_install=Install}',
+        "sh /system/bin/addonctl install '%tw_addon_sel%'", '{@addon_install=Install}',
         '{@addon_warn1=Third-party addon with full access.}',
         '{@addon_warn2=Undeclared changes cannot be undone.}', '{@addon_swipe=Swipe to Install}')) \
   + btn('{@addon_rollback=Roll back}', '%center_x%', '%row21a_y%', confirm(
-        "sh /system/bin/addonctl rollback '%tw_addon_zip%'", '{@addon_rollback=Roll back}',
+        "sh /system/bin/addonctl rollback '%tw_addon_sel%'", '{@addon_rollback=Roll back}',
         '{@addon_lost1=Restore the saved partitions?}',
         '{@addon_lost2=Later changes to them will be lost.}', '{@addon_swipe_back=Swipe to Roll back}')) \
-  + nav('addons') + '</page>\n'
-
-pages += '<page name="addon_card">\n' + head('{@addon_format=Prepare card}') + '''
-<text style="text_m_accent"><placement x="%center_x%" y="%row2_y%" placement="5"/><text>{@addon_erase=ALL files on the card will be erased!}</text></text>
-<slidervalue><placement x="%indent%" y="%row5_y%" w="%content_width%"/><text>{@addon_size=Backup partition, MB:}</text><data variable="tw_addon_stock_mb" min="512" max="4096"/></slidervalue>
-''' + btn('{@addon_next=Next}', '%center_x%', '%row18a_y%', confirm(
-        'sh /system/bin/addonctl card %tw_addon_stock_mb%', '{@addon_format=Prepare card}',
-        '{@addon_erase=ALL files on the card will be erased!}', '', '{@addon_swipe_erase=Swipe to erase}')) \
   + nav('addons') + '</page>\n'
 
 def addons_ui(s):
@@ -202,15 +189,145 @@ edit('gui/action.cpp', lambda s: s.replace(
     '\t\tif (fp == NULL) {\n\t\t\tLOGERR("Error opening command to run (%s).\\n", strerror(errno));\n\t\t\top_status = 1;\n\t\t} else {'))
 
 ADDON_RU = {
- 'addon_internal': 'Память', 'addon_card': 'Карта', 'addon_format': 'Разметка карты',
+ 'addon_internal': 'Память', 'addon_card': 'Карта',
  'addon_install': 'Установить', 'addon_rollback': 'Откатить',
  'addon_warn1': 'Сторонний аддон с полными правами.', 'addon_warn2': 'Незаявленные изменения не откатить.',
  'addon_swipe': 'Свайп для установки', 'addon_lost1': 'Восстановить сохранённые разделы?',
  'addon_lost2': 'Более поздние изменения пропадут.', 'addon_swipe_back': 'Свайп для отката',
- 'addon_erase': 'ВСЕ файлы на карте будут удалены!', 'addon_size': 'Раздел бэкапов, МБ:',
- 'addon_next': 'Далее', 'addon_swipe_erase': 'Свайп для стирания',
+ 'addon_erase': 'ВСЕ файлы на карте будут удалены!',
+ 'addon_stock': 'Использовать для бэкапов (аддоны)',
 }
 def addon_strings(s):
     add = ''.join(f'\t<string name="{k}">{escape(v)}</string>\n' for k, v in ADDON_RU.items())
     return s.replace('</resources>', add + '\t</resources>')
 edit('gui/theme/common/languages/ru.xml', addon_strings)
+
+# 7. Fixes after the first test on the phone
+import glob, os
+def sub1(old, new):
+    def f(s):
+        assert s.count(old) >= 1, old
+        return s.replace(old, new, 1)
+    return f
+
+# addon selection: one synchronous action, no racing threaded chain
+edit('gui/objects.hpp', sub1('int setlanguage(std::string arg);', 'int setlanguage(std::string arg);\n\tint addonselect(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(set);', 'ADD_ACTION(set);\n\t\tADD_ACTION(addonselect);'))
+edit('gui/action.cpp', lambda s: s + r'''
+int GUIAction::addonselect(std::string arg __unused)
+{
+	std::string zip = DataManager::GetStrValue("tw_addon_zip");
+	if (zip.empty() || zip.find('\'') != std::string::npos)
+		return 0;
+	std::string name = zip.substr(zip.find_last_of('/') + 1);
+	DataManager::SetValue("tw_addon_sel", zip);
+	DataManager::SetValue("tw_addon_title", name.substr(0, name.size() - 4));
+	DataManager::SetValue("tw_addon_zip", "");
+	FILE* fp = popen(("sh /system/bin/addonctl info '" + zip + "' 2>&1").c_str(), "r");
+	if (fp) {
+		char line[512];
+		while (fgets(line, sizeof(line), fp))
+			gui_print("%s", line);
+		pclose(fp);
+	}
+	gui_changePage("addon_view");
+	return 0;
+}
+''')
+
+# language: save the choice before the reload re-reads the settings file
+edit('gui/action.cpp', sub1('PageManager::LoadLanguage(DataManager::GetStrValue("tw_language"));',
+     'PageManager::LoadLanguage(DataManager::GetStrValue("tw_language"));\n\tDataManager::Flush();'))
+
+# battery without the charging mark
+edit('twrp.cpp', sub1('std::to_string(lastVal) + "%" + charging;', 'std::to_string(lastVal) + "%";'))
+
+# status bar: a little lower, clock next to the temperature
+edit('gui/theme/portrait_hdpi/ui.xml', sub1('name="row1_header_y" value="{statusicons_align}"', 'name="row1_header_y" value="38"'))
+
+# Moscow has no daylight saving time
+edit('gui/theme/common/portrait.xml', sub1('>SAUST-3;SAUDT<', '>MSK-3;<'))
+
+# partition names are never translated
+NAMES = {'system': 'System', 'system_image': 'System Image', 'vendor': 'Vendor', 'vendor_image': 'Vendor Image',
+         'cache': 'Cache', 'boot': 'Boot', 'recovery': 'Recovery', 'data': 'Data', 'data_backup': 'Data',
+         'internal': 'Internal Storage', 'sdcard': 'SDCard', 'microsd': 'MicroSD', 'usbotg': 'USB OTG',
+         'sdext': 'SD-EXT', 'android_secure': 'Android Secure'}
+def names(s):
+    for k, v in NAMES.items():
+        s = re.sub(rf'(<string name="{k}">)[^<]*(</string>)', rf'\g<1>{v}\g<2>', s)
+    return s
+for f in glob.glob(os.path.join(R, 'gui/theme/common/languages/*.xml')):
+    edit(os.path.relpath(f, R), names)
+edit('partitionmanager.cpp', lambda s: s.replace('"Data (excl. storage)"', '"Data"').replace('"Micro SDCard"', '"MicroSD"'))
+
+# mount list order
+edit('partitionmanager.cpp', sub1('\t} else if (ListType == "storage") {', '''		const char* order[] = {"/system_root", "/system", "/vendor", "/product", "/optics", "/prism",
+			"/external_sd", "/cache", "/odm", "/efs", "/usb_otg", "/metadata", "/modem", "/firmware",
+			"/keydata", "/keyrefuge"};
+		auto rank = [&order](const PartitionList& p) {
+			size_t n = sizeof(order) / sizeof(order[0]);
+			for (size_t i = 0; i < n; i++)
+				if (p.Mount_Point == order[i]) return i;
+			return n;
+		};
+		std::stable_sort(Partition_List->begin(), Partition_List->end(),
+			[&rank](const PartitionList& a, const PartitionList& b) { return rank(a) < rank(b); });
+	} else if (ListType == "storage") {'''))
+edit('partitionmanager.cpp', sub1('#include', '#include <algorithm>\n#include'))
+
+# one Super entry (the one from twrp.flags has the real size)
+edit('partitionmanager.cpp', lambda s: re.sub(r'if \(Get_Super_Status\(\)\)\s*\n\s*Setup_Super_Partition\(\);',
+     'if (Get_Super_Status() && !Find_Partition_By_Path("/super"))\n\t\t\tSetup_Super_Partition();', s, count=1))
+
+# /data backup includes internal storage, except TWRP's own backups
+edit('partition.cpp', sub1('ExcludeAll(Mount_Point + "/media");', '''wipe_exclusions.add_absolute_dir(Mount_Point + "/media");
+	backup_exclusions.add_absolute_dir(Mount_Point + "/media/TWRP");
+	backup_exclusions.add_absolute_dir(Mount_Point + "/media/0/TWRP");'''))
+edit('partition.cpp', sub1('backup_exclusions.add_absolute_dir("/data/media/" + (*iter).userId);', ''))
+
+# TWRP App is removed
+def noapp(s):
+    s, n = re.subn(r'\s*<listitem name="\{@(reboot_install_app_hdr|uninstall_twrp_system_app)=.*?</listitem>', '', s, flags=re.S)
+    assert n == 2, n
+    i = s.index('<page name="installapp">')
+    return s[:i] + s[s.index('</page>', i) + len('</page>'):]
+edit('gui/theme/common/portrait.xml', noapp)
+
+# SD card partitioning: the second partition can be reserved for addon backups
+def sdpart(s):
+    i = s.index('<page name="partsdcard">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    off = '<condition var1="tw_sd_stock" var2="0"/>'
+    for key in ('@part_sd_swap_sz', '%tw_swap_size%', 'tw_swap_size-64', 'tw_swap_size+64', 'tw_sdpart_file_system=ext3'):
+        at = page.index(key)
+        start = max(page.rfind('<text style', 0, at), page.rfind('<button style', 0, at))
+        k = page.index('>', start) + 1
+        page = page[:k] + off + page[k:]
+    a = page.index('<slider>')
+    b = page.index('</slider>', a) + len('</slider>')
+    normal = page[a:b].replace('<slider>', '<slider>' + off, 1)
+    sets = {'tw_back': 'partsdcard', 'tw_action': 'terminalcommand', 'tw_terminal_location': '/tmp',
+            'tw_action_param': 'sh /system/bin/addonctl card %tw_sdext_size%', 'tw_has_action2': '0',
+            'tw_action_text1': '{@partitioning_sd=Partitioning SD Card...}', 'tw_action_text2': '',
+            'tw_complete_text1': '{@part_sd_complete=Partitioning Complete}'}
+    stock = ('<slider><condition var1="tw_sd_stock" var2="1"/><text>{@swipe_part_sd=Swipe to Partition}</text><actions>'
+             + ''.join(f'<action function="set">{k}={v}</action>' for k, v in sets.items())
+             + '<action function="page">action_page</action></actions></slider>')
+    box = ('<checkbox><placement x="%indent%" y="%row17_y%"/><text>{@addon_stock=Use for backups (addons)}</text>'
+           '<data variable="tw_sd_stock"/></checkbox>\n'
+           '<action><condition var1="tw_sd_stock" var2="1"/><actions>'
+           '<action function="set">tw_swap_size=0</action><action function="set">tw_sdpart_file_system=ext4</action>'
+           '<action function="set">tw_sdext_size=1024</action></actions></action>\n')
+    page = page[:a] + box + normal + stock + page[b:]
+    return s[:i] + page + s[j:]
+edit('gui/theme/common/portrait.xml', sdpart)
+
+ADDON_EN = {'addon_internal': 'Internal', 'addon_card': 'SD card', 'addon_install': 'Install',
+            'addon_rollback': 'Roll back', 'addon_stock': 'Use for backups (addons)',
+            'addon_warn1': 'Third-party addon with full access.', 'addon_warn2': 'Undeclared changes cannot be undone.',
+            'addon_swipe': 'Swipe to Install', 'addon_lost1': 'Restore the saved partitions?',
+            'addon_lost2': 'Later changes to them will be lost.', 'addon_swipe_back': 'Swipe to Roll back'}
+edit('gui/theme/common/languages/en.xml', lambda s: s.replace('</resources>',
+     ''.join(f'\t<string name="{k}">{escape(v)}</string>\n' for k, v in ADDON_EN.items()) + '\t</resources>'))

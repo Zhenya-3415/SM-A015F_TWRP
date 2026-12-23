@@ -32,7 +32,7 @@ size() { if [ -b "$1" ]; then blockdev --getsize64 "$1"; else wc -c < "$1"; fi; 
 
 stock() {
   [ -n "$ADDON_STOCK" ] && return
-  sgdisk -i 2 $CARD 2>/dev/null | grep -q TWRP_STOCK || die "вставьте карту с разделом бэкапов (Аддоны > Разметка карты)"
+  sgdisk -i 2 $CARD 2>/dev/null | grep -q TWRP_STOCK || die "вставьте карту с разделом бэкапов (Дополнительно > Разметка SD-карты)"
   mkdir -p $S
   grep -q " $S " /proc/mounts || mount -t ext4 ${CARD}p2 $S || die "раздел бэкапов не монтируется"
   chmod 700 $S
@@ -87,6 +87,7 @@ install() {
 }
 
 rollback() {
+  [ -n "$PARTS" ] || die "этот аддон не меняет разделы, откатывать нечего"
   stock
   [ -f $S/state/$ID ] || die "аддон не устанавливался или не меняет разделы"
   PARTS=$(cat $S/state/$ID)
