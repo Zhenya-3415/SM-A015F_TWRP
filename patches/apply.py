@@ -1138,3 +1138,142 @@ edit('exclude.cpp', sub1('if (check_absolute_skip_dirs(normalized))', '''struct 
 	if (check_absolute_skip_dirs(normalized))'''))
 edit('exclude.cpp', sub1('} else if (st.st_mode & S_IFREG || st.st_mode & S_IFLNK) {',
      '} else if ((st.st_mode & S_IFREG || st.st_mode & S_IFLNK) && !check_skip_dirs(FullPath)) {'))
+
+# 18. Huge (sparse, 1 TB) KernelSU modules.img: back up a shrunk COPY, regrow it after restore.
+#     The original is never modified.
+KSU_CPP = r'''
+#define KSU_IMG "/data/adb/ksu/modules.img"
+#define KSU_SMALL KSU_IMG ".twrp_small"
+#define KSU_SIZE KSU_IMG ".twrp_size"
+#define KSU_LIMIT (4ULL << 30)
+#ifndef SEEK_DATA
+#define SEEK_DATA 3
+#define SEEK_HOLE 4
+#endif
+
+static bool ksu_run(const std::string& cmd)
+{
+	return TWFunc::Exec_Cmd(cmd + " >>/tmp/recovery.log 2>&1", false) == 0;
+}
+
+// Copies only the data, holes and zero blocks stay unallocated
+static bool ksu_sparse_copy(const char* from, const char* to)
+{
+	int in = open(from, O_RDONLY);
+	int out = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	struct stat st;
+	bool ok = in >= 0 && out >= 0 && fstat(in, &st) == 0;
+	std::vector<char> buf(1 << 20), zero(1 << 20, 0);
+	off64_t pos = 0;
+	while (ok && pos < st.st_size) {
+		off64_t data = lseek64(in, pos, SEEK_DATA);
+		if (data < 0) {
+			ok = errno == ENXIO;
+			break;
+		}
+		off64_t hole = lseek64(in, data, SEEK_HOLE);
+		ok = hole > data;
+		for (pos = data; ok && pos < hole;) {
+			size_t want = (size_t)std::min<off64_t>(buf.size(), hole - pos);
+			ssize_t n = pread64(in, buf.data(), want, pos);
+			ok = n > 0;
+			if (ok && memcmp(buf.data(), zero.data(), n) != 0)
+				ok = pwrite64(out, buf.data(), n, pos) == n;
+			if (ok)
+				pos += n;
+		}
+	}
+	if (ok) {
+		ok = ftruncate64(out, st.st_size) == 0 && fchmod(out, st.st_mode & 07777) == 0;
+		char ctx[256];
+		ssize_t len = fgetxattr(in, "security.selinux", ctx, sizeof(ctx));
+		if (len > 0)
+			fsetxattr(out, "security.selinux", ctx, len, 0);
+	}
+	if (in >= 0)
+		close(in);
+	if (out >= 0 && close(out) != 0)
+		ok = false;
+	return ok;
+}
+
+static void ksu_cleanup()
+{
+	unlink(KSU_SMALL);
+	unlink(KSU_SIZE);
+}
+
+// Lives for the whole Run_Backup, the copy is removed on every exit path
+struct KsuImage {
+	bool made;
+	KsuImage(bool wanted) : made(false) {
+		if (!wanted)
+			return;
+		ksu_cleanup();
+		struct stat st, small;
+		if (stat(KSU_IMG, &st) != 0 || (unsigned long long)st.st_size <= KSU_LIMIT)
+			return;
+		gui_print("KernelSU: делаю сжатую копию modules.img...\n");
+		made = ksu_sparse_copy(KSU_IMG, KSU_SMALL)
+			&& ksu_run("e2fsck -fy " KSU_SMALL "; [ $? -le 1 ]")
+			&& ksu_run("resize2fs -M " KSU_SMALL)
+			&& stat(KSU_SMALL, &small) == 0 && (unsigned long long)small.st_size <= KSU_LIMIT;
+		if (made) {
+			std::ofstream out(KSU_SIZE);
+			out << (unsigned long long)st.st_size << "\n";
+			out.close();
+			made = !out.fail();
+		}
+		if (!made) {
+			ksu_cleanup();
+			gui_print_color("warning", "KernelSU: сжать не удалось, модули НЕ попадут в бэкап. Оригинал не изменён\n");
+		}
+	}
+	~KsuImage() {
+		if (made)
+			ksu_cleanup();
+	}
+};
+
+// After a restore: turn the small copy back into modules.img of the original size
+static void ksu_expand()
+{
+	struct stat st;
+	if (stat(KSU_SMALL, &st) != 0)
+		return;
+	unsigned long long size = 0;
+	std::ifstream in(KSU_SIZE);
+	in >> size;
+	bool ok = ksu_run("e2fsck -fy " KSU_SMALL "; [ $? -le 1 ]");
+	if (ok && size > (unsigned long long)st.st_size) {
+		int fd = open(KSU_SMALL, O_WRONLY);
+		ok = fd >= 0 && ftruncate64(fd, size) == 0;
+		if (fd >= 0)
+			close(fd);
+		ok = ok && ksu_run("resize2fs " KSU_SMALL);
+	}
+	if (rename(KSU_SMALL, KSU_IMG) != 0) {
+		gui_print_color("error", "KernelSU: не удалось вернуть modules.img, копия: %s\n", KSU_SMALL);
+		return;
+	}
+	unlink(KSU_SIZE);
+	if (ok)
+		gui_print("KernelSU: модули восстановлены\n");
+	else
+		gui_print_color("warning", "KernelSU: модули на месте, но образ не расширен\n");
+}
+'''
+edit('partitionmanager.cpp', sub1('int TWPartitionManager::Run_Backup(bool adbbackup) {', KSU_CPP.lstrip('\n') + '\nint TWPartitionManager::Run_Backup(bool adbbackup) {'))
+# FullDataBackup is defined before the KSU code; both live until Run_Backup returns
+edit('partitionmanager.cpp', sub1('FullDataBackup full_data;', '''FullDataBackup full_data;
+	bool with_data = DataManager::GetStrValue("tw_backup_list").find("/data;") != string::npos;
+	if (with_data)
+		Mount_By_Path("/data", false);
+	KsuImage ksu_image(with_data);'''))
+edit('partitionmanager.cpp', sub1('int TWPartitionManager::Run_Restore(const string& Restore_Name) {', '''int TWPartitionManager::Run_Restore(const string& Restore_Name) {
+	if (Find_Partition_By_Path("/data") && Mount_By_Path("/data", false))
+		ksu_cleanup(); // leftovers of an interrupted backup'''))
+edit('partitionmanager.cpp', sub1('gui_msg(Msg(msg::kHighlight, "restore_completed=', '''if (Find_Partition_By_Path("/data") && Mount_By_Path("/data", false))
+		ksu_expand();
+	gui_msg(Msg(msg::kHighlight, "restore_completed='''))
+edit('partitionmanager.cpp', sub1('#include <fstream>\n', '#include <fstream>\n#include <sys/xattr.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n'))
