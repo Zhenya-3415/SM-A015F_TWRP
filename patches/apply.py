@@ -13,7 +13,7 @@ def edit(path, fn):
 
 # 1. Version
 def version(s):
-    s = re.sub(r'(#define TW_MAIN_VERSION_STR\s+)"[^"]*"', r'\1"3.7.0_12 by Zhenya3415"', s)
+    s = re.sub(r'(#define TW_MAIN_VERSION_STR\s+)"[^"]*"', r'\1"3.7.1_12 by Zhenya3415"', s)
     return re.sub(r'#define TW_VERSION_STR .*', '#define TW_VERSION_STR TW_MAIN_VERSION_STR', s)
 edit('variables.h', version)
 
