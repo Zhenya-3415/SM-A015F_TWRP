@@ -452,7 +452,7 @@ def sdpart2(s):
     ui = ('<text style="text_m_accent"><placement x="%indent%" y="%row2_y%"/><text>{@addon_p1=Files partition:} %tw_sd_p1_fs%</text></text>\n'
           + btn('FAT32', '%indent%', '%row3_y%', [('set', 'tw_sd_p1_fs=vfat')], 'button_quarter_width')
           + btn('exFAT', '%btn4_col4_x%', '%row3_y%', [('set', 'tw_sd_p1_fs=exfat')], 'button_quarter_width')
-          + '<action><condition var1="tw_sd_p1_fs" var2=""/><action function="set">tw_sd_p1_fs=vfat</action></action>\n')
+          )
     for key in ('@part_sd_lose', '@part_sd_undo'):
         at = page.index(key)
         st = page.rfind('<text style', 0, at)
@@ -550,7 +550,7 @@ static int fm_chmod(const std::string& path, mode_t mode, bool dirs, bool files,
 }
 
 static void fm_search(const std::string& dir, const std::string& query, int depth, int& found,
-		std::vector<std::string>& trail, size_t& shown)
+		std::vector<std::pair<std::string, std::string>>& trail, size_t& shown)
 {
 	DIR* d = opendir(dir.c_str());
 	if (!d)
@@ -566,14 +566,17 @@ static void fm_search(const std::string& dir, const std::string& query, int dept
 		std::string low = n;
 		for (size_t i = 0; i < low.size(); i++)
 			low[i] = tolower(low[i]);
-		if (low.find(query) != std::string::npos) {
+		bool match = low.find(query) != std::string::npos;
+		if (match) {
 			for (; shown < trail.size(); shown++)
-				gui_print("%s%s/\n", std::string(shown * 2, ' ').c_str(), trail[shown].c_str());
-			gui_print("%s%s%s\n", std::string(trail.size() * 2, ' ').c_str(), n.c_str(), isdir ? "/" : "");
+				FmTree_Add(shown, trail[shown].first, trail[shown].second, true);
+			FmTree_Add(trail.size(), n, full, isdir);
 			found++;
 		}
 		if (isdir && depth < 12) {
-			trail.push_back(n);
+			trail.push_back({n, full});
+			if (match)
+				shown = trail.size();
 			fm_search(full, query, depth + 1, found, trail, shown);
 			trail.pop_back();
 			if (shown > trail.size())
@@ -581,69 +584,6 @@ static void fm_search(const std::string& dir, const std::string& query, int dept
 		}
 	}
 	closedir(d);
-}
-
-static std::string fm_json(const std::string& in)
-{
-	std::string out;
-	int depth = 0;
-	bool quoted = false;
-	for (size_t i = 0; i < in.size(); i++) {
-		char c = in[i];
-		if (quoted) {
-			out += c;
-			if (c == '\\' && i + 1 < in.size())
-				out += in[++i];
-			else if (c == '"')
-				quoted = false;
-			continue;
-		}
-		if (isspace((unsigned char)c))
-			continue;
-		if (c == '"')
-			quoted = true;
-		if (c == '}' || c == ']')
-			out += "\n" + std::string(2 * (depth > 0 ? --depth : 0), ' ');
-		out += c;
-		if (c == '{' || c == '[')
-			out += "\n" + std::string(2 * ++depth, ' ');
-		else if (c == ',')
-			out += "\n" + std::string(2 * depth, ' ');
-		else if (c == ':')
-			out += ' ';
-	}
-	return out;
-}
-
-static int fm_view(const std::string& path)
-{
-	struct stat st;
-	if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
-		gui_print("Это не файл\n");
-		return 1;
-	}
-	std::ifstream f(path.c_str(), std::ios::binary);
-	std::string data(65536, '\0');
-	f.read(&data[0], data.size());
-	data.resize(f.gcount());
-	if (data.find('\0') != std::string::npos) {
-		gui_print("Это не текстовый файл\n");
-		return 1;
-	}
-	size_t first = data.find_first_not_of(" \t\r\n");
-	if (first != std::string::npos && (data[first] == '{' || data[first] == '['))
-		data = fm_json(data);
-	size_t start = 0, lines = 0;
-	while (start < data.size() && lines++ < 600) {
-		size_t end = data.find('\n', start);
-		if (end == std::string::npos)
-			end = data.size();
-		gui_print("%s\n", data.substr(start, end - start).c_str());
-		start = end + 1;
-	}
-	if (start < data.size() || st.st_size > 65536)
-		gui_print("--- показано только начало файла ---\n");
-	return 0;
 }
 
 int GUIAction::fmperms(std::string arg __unused)
@@ -739,18 +679,18 @@ int GUIAction::fm(std::string arg)
 		if (!query.empty()) {
 			int found = 0;
 			size_t shown = 0;
-			std::vector<std::string> trail;
-			gui_print("%s\n", target.c_str());
+			std::vector<std::pair<std::string, std::string>> trail;
+			FmTree_Clear();
 			fm_search(target, query, 0, found, trail, shown);
 			gui_print("Найдено: %i%s\n", found, found >= 200 ? " (показаны первые)" : "");
 			status = 0;
 		}
-	} else if (arg == "view") {
-		status = fm_view(path);
 	}
-	if (status == 0 && arg != "view" && arg != "search")
+	if (status == 0 && arg != "search")
 		gui_print("Готово\n");
 	operation_end(status);
+	if (arg == "search" && status == 0)
+		gui_changePage("fm_results");
 	return 0;
 }
 '''
@@ -771,10 +711,14 @@ def show_fm(op, title):
              ('tw_action_text1', title), ('tw_action_text2', ''), ('tw_complete_text1', title), ('tw_has_action2', '0')]
     return [('set', f'{k}={v}') for k, v in pairs] + [('page', 'action_page')]
 
+def caption(text, y='%row2_y%'):
+    return f'<text style="text_m"><placement x="%indent%" y="{y}"/><text>{text}</text></text>\n'
+
 def inp(var, maxlen, acts='', allow=''):
     r = f' allow="{allow}"' if allow else ''
-    return (f'<input><placement x="%indent%" y="%row2_input_y%" w="%content_width%" h="%input_height%"/><text>%{var}%</text>'
-            f'<data name="{var}"/><restrict minlen="0" maxlen="{maxlen}"{r}/><actions>{acts}</actions></input>\n')
+    return (f'<input style="input"><placement x="%indent%" y="%row2_input_y%" w="%content_width%" h="%input_height%"/><text>%{var}%</text>'
+            f'<data name="{var}"/><restrict minlen="0" maxlen="{maxlen}"{r}/><actions>{acts}</actions></input>\n'
+            '<fill color="%accent_color%"><placement x="%indent%" y="451" w="%content_width%" h="%input_line_width%"/></fill>\n')
 
 FM = '{@fm_hdr=File Manager}'
 def options_page():
@@ -787,12 +731,12 @@ def options_page():
             + b('{@fmx_paste=Paste}', L, 2, confirm_fm('paste', '{@fmx_paste=Paste}', '%tw_fm_clip%'))
             + b('{@fmx_delete=Delete}', L, 3, confirm_fm('delete', '{@fmx_delete=Delete}', '{@fmx_forever=This cannot be undone!}'))
             + b('{@fmx_create=Create}', R_, 0, [('set', 'tw_fm_name='), ('page', 'fm_create')])
-            + b('{@fmx_rename=Rename}', R_, 1, [('set', 'tw_fm_name='), ('page', 'fm_rename')])
+            + b('{@fmx_rename=Rename}', R_, 1, [('fmtext', 'rename')])
             + '<button style="main_button_half_height"><condition var1="tw_fm_isfolder" var2="1"/><placement x="%center_x%" y="%row11_y%"/><text>{@fm_open_terminal_btn=Open Terminal Here}</text><action function="changeterminal">%tw_filename1%</action></button>\n'
             + '<button style="main_button_half_height"><condition var1="tw_fm_isfolder" var2="0"/><placement x="%center_x%" y="%row11_y%"/><text>{@fm_open_terminal_btn=Open Terminal Here}</text><action function="changeterminal">%tw_file_location1%</action></button>\n'
             + b('{@fmx_search=Search}', R_, 3, [('set', 'tw_fm_name='), ('page', 'fm_search')])
             + '<button style="main_button_half_height"><condition var1="tw_fm_isfolder" var2="0"/><placement x="%center_x%" y="%row17_y%"/><text>{@fmx_open=Open}</text><actions>'
-            + ''.join(f'<action function="{f}">{v}</action>' for f, v in show_fm('view', '{@fmx_open=Open}')) + '</actions></button>\n'
+            + '<action function="fmtext">open</action></actions></button>\n'
             + nav('filemanagerlist') + '</page>')
 
 def fm_pages():
@@ -810,15 +754,22 @@ def fm_pages():
             + '<checkbox><condition var1="tw_fm_isfolder" var2="1"/><placement x="%indent%" y="1240"/><text>{@fmx_files=Apply to all files inside}</text><data variable="tw_perm_files"/></checkbox>\n'
             + btn('{@fmx_apply=Apply}', '%center_x%', '%row21a_y%', confirm_fm('chmod', '{@fmx_perms=Permissions}', ''))
             + nav('filemanageroptions') + '</page>\n')
-    out += ('<page name="fm_digits">\n' + head(FM, '{@fmx_digits=Or digits:}')
-            + inp('tw_perm_oct', 4, '<action function="page">fm_perms</action>', '01234567')
+    out += ('<page name="fm_digits">\n' + head(FM, '{@fmx_perms=Permissions}: %tw_perm_now%')
+            + caption('{@fmx_enter_perms=Enter permissions as digits, e.g. 755:}')
+            + inp('tw_perm_oct', 4, '', '01234567')
+            + '<checkbox><condition var1="tw_fm_isfolder" var2="1"/><placement x="%indent%" y="520"/><text>{@fmx_dirs=Apply to all subfolders}</text><data variable="tw_perm_dirs"/></checkbox>\n'
+            + '<checkbox><condition var1="tw_fm_isfolder" var2="1"/><placement x="%indent%" y="640"/><text>{@fmx_files=Apply to all files inside}</text><data variable="tw_perm_files"/></checkbox>\n'
+            + btn('{@fmx_apply=Apply}', '%center_x%', '780', confirm_fm('chmod', '{@fmx_perms=Permissions}', ''))
             + '<template name="keyboardtemplate"/>\n' + nav('fm_perms') + '</page>\n')
     for page, title, buttons in (
             ('fm_create', '{@fmx_create=Create}', [('{@fmx_file=File}', '%indent%', show_fm('mkfile', '{@fmx_create=Create}')),
                                                    ('{@fmx_folder=Folder}', '%center_x%', show_fm('mkdir', '{@fmx_create=Create}'))]),
             ('fm_rename', '{@fmx_rename=Rename}', [('{@fmx_rename=Rename}', '%center_x%', confirm_fm('rename', '{@fmx_rename=Rename}', '%tw_fm_name%'))]),
             ('fm_search', '{@fmx_search=Search}', [('{@fmx_search=Search}', '%center_x%', show_fm('search', '{@fmx_search=Search}'))])):
-        out += ('<page name="%s">\n' % page + head(FM, title) + inp('tw_fm_name', 128)
+        prompt = {'fm_create': '{@fmx_enter_new=Enter a name for the new file or folder:}',
+                  'fm_rename': '{@fmx_enter_rename=Enter a new name:}',
+                  'fm_search': '{@fmx_enter_search=Enter a part of the name:}'}[page]
+        out += ('<page name="%s">\n' % page + head(FM, title) + caption(prompt) + inp('tw_fm_name', 128)
                 + ''.join(btn(l, x, '%row10_y%', a) for l, x, a in buttons)
                 + '<template name="keyboardtemplate"/>\n' + nav('filemanageroptions') + '</page>\n')
     return out
@@ -1278,166 +1229,6 @@ edit('partitionmanager.cpp', sub1('gui_msg(Msg(msg::kHighlight, "restore_complet
 	gui_msg(Msg(msg::kHighlight, "restore_completed='''))
 edit('partitionmanager.cpp', sub1('#include <fstream>\n', '#include <fstream>\n#include <sys/xattr.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n'))
 
-# 19. Search results as a folding tree in the GUI
-ROWS_S = 12
-TREE_CPP = r'''
-struct FmNode { int depth; std::string name, path; bool dir, open; };
-static std::vector<FmNode> fm_nodes;
-static size_t fm_top = 0;
-#define FM_ROWS 12
-
-static void fm_search(const std::string& dir, const std::string& query, int depth, int& found,
-		std::vector<std::string>& trail, size_t& shown)
-{
-	DIR* d = opendir(dir.c_str());
-	if (!d)
-		return;
-	while (dirent* e = readdir(d)) {
-		std::string n = e->d_name;
-		if (n == "." || n == ".." || found >= 200)
-			continue;
-		std::string full = (dir == "/" ? "" : dir) + "/" + n;
-		if (full == "/proc" || full == "/sys" || full == "/dev")
-			continue;
-		struct stat st;
-		bool isdir = lstat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-		std::string low = n;
-		for (size_t i = 0; i < low.size(); i++)
-			low[i] = tolower(low[i]);
-		bool match = low.find(query) != std::string::npos;
-		if (match) {
-			// add the parent folders that are not in the tree yet
-			for (; shown < trail.size(); shown++) {
-				std::string parent = dir;
-				for (size_t up = trail.size() - 1; up > shown; up--)
-					parent = parent.substr(0, parent.find_last_of('/'));
-				fm_nodes.push_back({(int)shown, trail[shown], parent, true, true});
-			}
-			fm_nodes.push_back({(int)trail.size(), n, full, isdir, true});
-			found++;
-		}
-		if (isdir && depth < 12) {
-			trail.push_back(n);
-			// a matching folder is already in the tree
-			if (match)
-				shown = trail.size();
-			fm_search(full, query, depth + 1, found, trail, shown);
-			trail.pop_back();
-			if (shown > trail.size())
-				shown = trail.size();
-		}
-	}
-	closedir(d);
-}
-
-static std::vector<size_t> fm_visible()
-{
-	std::vector<size_t> out;
-	int hidden_below = -1;
-	for (size_t i = 0; i < fm_nodes.size(); i++) {
-		if (hidden_below >= 0 && fm_nodes[i].depth > hidden_below)
-			continue;
-		hidden_below = fm_nodes[i].dir && !fm_nodes[i].open ? fm_nodes[i].depth : -1;
-		out.push_back(i);
-	}
-	return out;
-}
-
-static void fm_render()
-{
-	std::vector<size_t> vis = fm_visible();
-	while (fm_top >= vis.size() && fm_top > 0)
-		fm_top = fm_top > FM_ROWS ? fm_top - FM_ROWS : 0;
-	for (size_t row = 0; row < FM_ROWS; row++) {
-		std::string text;
-		if (fm_top + row < vis.size()) {
-			const FmNode& n = fm_nodes[vis[fm_top + row]];
-			for (int i = 0; i < n.depth && i < 8; i++)
-				text += ". ";
-			if (n.dir)
-				text += n.open ? "[-] " : "[+] ";
-			std::string name = n.name;
-			if (name.size() > 40) {
-				size_t cut = 37;
-				while (cut > 0 && (name[cut] & 0xC0) == 0x80)
-					cut--;
-				name = name.substr(0, cut) + "...";
-			}
-			text += name + (n.dir ? "/" : "");
-		}
-		DataManager::SetValue("tw_sr" + std::to_string(row), text);
-	}
-	std::string info = "0";
-	if (!vis.empty())
-		info = std::to_string(fm_top + 1) + "-" + std::to_string(std::min(fm_top + FM_ROWS, vis.size()))
-			+ " / " + std::to_string(vis.size());
-	DataManager::SetValue("tw_sr_info", info);
-}
-
-int GUIAction::fmtree(std::string arg)
-{
-	if (arg == "up")
-		fm_top = fm_top > FM_ROWS ? fm_top - FM_ROWS : 0;
-	else if (arg == "down") {
-		if (fm_top + FM_ROWS < fm_visible().size())
-			fm_top += FM_ROWS;
-	} else {
-		std::vector<size_t> vis = fm_visible();
-		size_t at = fm_top + atoi(arg.c_str());
-		if (at >= vis.size())
-			return 0;
-		FmNode& n = fm_nodes[vis[at]];
-		if (n.dir)
-			n.open = !n.open;
-		DataManager::SetValue("tw_sr_path", n.path);
-	}
-	fm_render();
-	return 0;
-}
-
-'''
-def tree_cpp(s):
-    i = s.index('static void fm_search(')
-    j = s.index('static std::string fm_json(', i)
-    s = s[:i] + s[j:]
-    s = sub1('static int fm_run(', TREE_CPP.lstrip('\n') + 'static int fm_run(')(s)
-    i = s.index('int found = 0;\n\t\t\tsize_t shown = 0;')
-    j = s.index('status = 0;', i)
-    s = s[:i] + '''int found = 0;
-			size_t shown = 0;
-			std::vector<std::string> trail;
-			fm_nodes.clear();
-			fm_top = 0;
-			fm_search(target, query, 0, found, trail, shown);
-			fm_render();
-			DataManager::SetValue("tw_sr_path", target);
-			gui_print("Найдено: %i%s\\n", found, found >= 200 ? " (показаны первые)" : "");
-			''' + s[j:]
-    return sub1('operation_end(status);\n\treturn 0;\n}\n\nstatic void fm_count', 'operation_end(status);\n\treturn 0;\n}\n\nstatic void fm_count')(s) if False else s
-edit('gui/action.cpp', tree_cpp)
-# open the tree once the search operation has finished
-def after_search(s):
-    i = s.index('int GUIAction::fm(std::string arg)')
-    k = s.index('operation_end(status);', i) + len('operation_end(status);')
-    return s[:k] + '\n\tif (arg == "search" && status == 0)\n\t\tgui_changePage("fm_results");' + s[k:]
-edit('gui/action.cpp', after_search)
-edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmtree(std::string arg);'))
-edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmtree);'))
-
-def results_page():
-    out = '<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_sr_info%')
-    for n in range(ROWS_S):
-        out += (f'<button style="tab"><condition var1="tw_sr{n}" op="!=" var2=""/>'
-                f'<placement x="%indent%" y="{260 + n * 100}" w="%content_width%" h="%tab_height%"/>'
-                f'<text>%tw_sr{n}%</text><actions><action function="fmtree">{n}</action></actions></button>\n')
-    out += '<text style="text_m"><placement x="%indent%" y="1480"/><text>%tw_sr_path%</text></text>\n'
-    out += btn('{@fmx_up=Page up}', '%indent%', '%row21a_y%', [('fmtree', 'up')])
-    out += btn('{@fmx_down=Page down}', '%center_x%', '%row21a_y%', [('fmtree', 'down')])
-    return out + nav('fm_search') + '</page>\n'
-edit('gui/theme/common/portrait.xml', sub1('<page name="filemanageroptions">', results_page() + '<page name="filemanageroptions">'))
-for lang, up, down in (('en', 'Page up', 'Page down'), ('ru', 'Выше', 'Ниже')):
-    edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="fmx_up">{up}</string>\n\t<string name="fmx_down">{down}</string>\n</resources>'))
-
 # 20. Change file system: two columns, FAT32/exFAT left, F2FS/EXT4 right
 def fs_columns(s):
     i = s.index('<page name="selectfilesystem">')
@@ -1454,3 +1245,120 @@ edit('gui/theme/common/portrait.xml', fs_columns)
 # The file system of the card's first partition has a value before any tap
 edit('data.cpp', sub1('mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");', 'mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");\n\tmData.SetValue("tw_sd_p1_fs", "vfat");'))
 edit('gui/action.cpp', lambda s: '#include <algorithm>\n' + s)
+
+# 19. Search tree and text editor as native TWRP lists
+import shutil
+for name in ('fmlist.cpp', 'fmlist.hpp'):
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",'))
+edit('gui/objects.hpp', sub1('class GUIScrollList : public', 'class GUIFmList;\nclass GUIScrollList : public'))
+edit('gui/objects.hpp', sub1('class GUIListBox : public GUIScrollList', """class GUIFmList : public GUIScrollList
+{
+public:
+	GUIFmList(xml_node<>* node);
+	virtual int Update(void);
+	virtual size_t GetItemCount();
+	virtual void RenderItem(size_t itemindex, int yPos, bool selected);
+	virtual void NotifySelect(size_t item_selected);
+protected:
+	ImageResource* mFolderIcon;
+	ImageResource* mFileIcon;
+	bool mTree;
+	int mGeneration, mRevision;
+};
+
+class GUIListBox : public GUIScrollList"""))
+edit('gui/pages.cpp', sub1('else if (type == "listbox")', """else if (type == "fmlist")
+		{
+			GUIFmList* element = new GUIFmList(child);
+			mObjects.push_back(element);
+			mRenders.push_back(element);
+			mActions.push_back(element);
+		}
+		else if (type == "listbox")"""))
+
+FMTEXT_CPP = r"""
+int GUIAction::fmtext(std::string arg)
+{
+	std::string back = DataManager::GetStrValue("tw_fm_return");
+	std::string line = DataManager::GetStrValue("tw_fm_line");
+	std::string next = "fm_editor";
+	DataManager::SetValue("tw_fm_msg", "");
+	if (arg == "rename") {
+		std::string path = DataManager::GetStrValue("tw_filename1");
+		DataManager::SetValue("tw_fm_name", path.substr(path.find_last_of('/') + 1));
+		next = "fm_rename";
+	} else if (arg == "open") {
+		std::string path = DataManager::GetStrValue("tw_filename1");
+		DataManager::SetValue("tw_fm_open", path);
+		DataManager::SetValue("tw_fm_return", "filemanageroptions");
+		FmText_Load(path);
+		DataManager::SetValue("tw_fm_msg", FmText_Error());
+	} else if (arg == "apply") {
+		FmText_Apply(line);
+	} else if (arg == "insert") {
+		FmText_Apply(line);
+		FmText_Insert("");
+		DataManager::SetValue("tw_fm_line", "");
+		next = "";
+	} else if (arg == "delete") {
+		FmText_Delete();
+	} else if (arg == "add") {
+		if (!FmText_Ready())
+			return 0;
+		FmText_Append();
+		next = "fm_line";
+	} else if (arg == "save" || arg == "savequit") {
+		bool ok = FmText_Save();
+		DataManager::SetValue("tw_fm_msg", ok ? "Сохранено" : FmText_Error());
+		if (ok && arg == "savequit")
+			next = back;
+	} else if (arg == "close") {
+		next = FmText_Dirty() ? "fm_unsaved" : back;
+	} else if (arg == "discard") {
+		next = back;
+	}
+	if (!next.empty())
+		gui_changePage(next);
+	return 0;
+}
+"""
+edit('gui/action.cpp', lambda s: '#include "fmlist.hpp"\n' + s + FMTEXT_CPP)
+edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmtext(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmtext);'))
+
+def editor_pages():
+    lst = lambda mode, h: (f'<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="{h}"/>'
+                           f'<icon folder="folder" file="file"/><data mode="{mode}"/></fmlist>\n')
+    act = lambda label, x, y, arg, style='main_button_half_height': btn(label, x, y, [('fmtext', arg)], style)
+    keys = lambda arg: ''.join(f'<action><touch key="{k}"/><action function="fmtext">{arg}</action></action>\n' for k in ('back', 'home'))
+    out = ('<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_fm_name%') + lst('tree', 1450)
+           + nav('fm_search') + '</page>\n')
+    out += ('<page name="fm_editor">\n' + head(FM, '%tw_fm_open%') + caption('%tw_fm_msg%', '%row1_y%')
+            + lst('text', 1200).replace('%row1_y%', '%row2_y%')
+            + act('{@fmx_add_line=Add line}', '%indent%', '%row21a_y%', 'add')
+            + act('{@fmx_save=Save}', '%center_x%', '%row21a_y%', 'save') + keys('close') + '</page>\n')
+    out += ('<page name="fm_line">\n' + head(FM, '{@fmx_line=Line} %tw_fm_line_no%')
+            + caption('{@fmx_enter_line=Edit the line:}') + inp('tw_fm_line', 1024, '<action function="fmtext">apply</action>')
+            + act('{@fmx_apply=Apply}', '%indent%', '500', 'apply') + act('{@fmx_new_below=New line below}', '%center_x%', '500', 'insert')
+            + act('{@fmx_del_line=Delete line}', '%indent%', '700', 'delete')
+            + '<template name="keyboardtemplate"/>\n'
+            + '<action><touch key="back"/><action function="page">fm_editor</action></action>\n'
+            + '<action><touch key="home"/><action function="fmtext">close</action></action>\n</page>\n')
+    out += ('<page name="fm_unsaved">\n' + head(FM, '{@fmx_unsaved=There are unsaved changes}')
+            + act('{@fmx_save=Save}', '%indent%', '%row8_y%', 'savequit') + act('{@fmx_discard=Do not save}', '%center_x%', '%row8_y%', 'discard')
+            + nav('fm_editor') + '</page>\n')
+    return out
+edit('gui/theme/common/portrait.xml', sub1('<page name="filemanageroptions">', editor_pages() + '<page name="filemanageroptions">'))
+
+for name, en, ru in (
+        ('fmx_enter_new', 'Enter a name for the new file or folder:', 'Введите название нового файла или папки:'),
+        ('fmx_enter_rename', 'Enter a new name:', 'Введите новое название:'),
+        ('fmx_enter_search', 'Enter a part of the name:', 'Введите часть названия для поиска:'),
+        ('fmx_enter_perms', 'Enter permissions as digits, e.g. 755:', 'Введите права числом (например 755):'),
+        ('fmx_enter_line', 'Edit the line:', 'Измените строку:'),
+        ('fmx_line', 'Line', 'Строка'), ('fmx_add_line', 'Add line', 'Добавить строку'), ('fmx_save', 'Save', 'Сохранить'),
+        ('fmx_new_below', 'New line below', 'Строка ниже'), ('fmx_del_line', 'Delete line', 'Удалить строку'),
+        ('fmx_unsaved', 'There are unsaved changes', 'Есть несохранённые изменения'), ('fmx_discard', 'Do not save', 'Не сохранять')):
+    for lang, text in (('en', en), ('ru', ru)):
+        edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="{name}">{text}</string>\n</resources>'))
