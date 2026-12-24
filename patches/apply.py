@@ -990,3 +990,133 @@ FMR_STR = {'fmx_mb': ('MB', 'МБ'), 'fmx_kb': ('KB', 'КБ'), 'fmx_files_word':
 for lang, col in (('en', 0), ('ru', 1)):
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>',
          ''.join(f'\t<string name="{k}">{escape(v[col])}</string>\n' for k, v in FMR_STR.items()) + '\t</resources>'))
+
+# 16. Optional /data backup without exclusions. TW_BACKUP_FULL is set only while such a
+#     backup runs; it holds the mount points under /data (":a:b:"), which stay skipped.
+edit('exclude.hpp', sub1('void add_absolute_dir(const string& Path);', 'void add_absolute_dir(const string& Path);\n\tvoid add_optional_dir(const string& Path); // skipped unless a full backup runs'))
+edit('exclude.hpp', sub1('vector<string> absolutedir;', 'vector<string> absolutedir;\n\tvector<string> optionaldir;'))
+edit('exclude.cpp', sub1('void TWExclude::add_absolute_dir(', '''void TWExclude::add_optional_dir(const string& dir) {
+	optionaldir.push_back(TWFunc::Remove_Trailing_Slashes(dir));
+}
+
+void TWExclude::add_absolute_dir('''))
+edit('exclude.cpp', sub1('return check_absolute_skip_dirs(normalized);', '''if (check_absolute_skip_dirs(normalized))
+		return true;
+	const char* full = getenv("TW_BACKUP_FULL");
+	if (full != NULL)
+		return string(full).find(":" + normalized + ":") != string::npos;
+	return std::find(optionaldir.begin(), optionaldir.end(), normalized) != optionaldir.end();'''))
+
+def optional_exclusions(s):
+    for p in ('data/com.google.android.music/files', 'per_boot', 'vendor/dumpsys', 'cache',
+              'misc/apexdata/com.android.art', 'extm', 'gsi', 'system/users/0/package-restrictions.xml'):
+        a = f'backup_exclusions.add_absolute_dir("/data/{p}");'
+        assert s.count(a) == 1, a
+        s = s.replace(a, a.replace('add_absolute_dir', 'add_optional_dir'))
+    s = sub1('ExcludeAll(Mount_Point + "/system/storage.xml");', '''wipe_exclusions.add_absolute_dir(Mount_Point + "/system/storage.xml");
+		backup_exclusions.add_optional_dir(Mount_Point + "/system/storage.xml");''')(s)
+    return sub1('backup_exclusions.add_absolute_dir(s1);', 'backup_exclusions.add_optional_dir(s1);')(s)
+edit('partition.cpp', optional_exclusions)
+
+FULL_CPP = r'''
+#define TW_SKIPPED_LOG "/tmp/tw_skipped.log"
+
+// Lives for the whole Run_Backup: every exit path reports the skipped files and ends the mode
+struct FullDataBackup {
+	std::string folder;
+	bool on;
+	FullDataBackup() : on(DataManager::GetIntValue("tw_backup_full") != 0) {
+		unlink(TW_SKIPPED_LOG);
+		unsetenv("TW_BACKUP_FULL");
+		if (!on)
+			return;
+		std::string mounts = ":", dev, point, rest;
+		std::ifstream in("/proc/mounts");
+		while (in >> dev >> point && std::getline(in, rest))
+			if (point.compare(0, 6, "/data/") == 0)
+				mounts += point + ":";
+		setenv("TW_BACKUP_FULL", mounts.c_str(), 1);
+		gui_print("Бэкап /data без исключений\n");
+	}
+	~FullDataBackup() {
+		if (!on)
+			return;
+		unsetenv("TW_BACKUP_FULL");
+		std::ifstream in(TW_SKIPPED_LOG);
+		std::string line;
+		int count = 0;
+		while (std::getline(in, line))
+			count++;
+		if (count == 0)
+			return;
+		gui_print_color("warning", "Не прочитано и НЕ попало в бэкап: %i\n", count);
+		std::string copy = folder + "/skipped.txt";
+		if (!folder.empty() && TWFunc::copy_file(TW_SKIPPED_LOG, copy, 0644) == 0)
+			gui_print("Список: %s\n", copy.c_str());
+		else
+			gui_print("Список: %s\n", TW_SKIPPED_LOG);
+	}
+};
+'''
+edit('partitionmanager.cpp', sub1('int TWPartitionManager::Run_Backup(bool adbbackup) {',
+     FULL_CPP.lstrip('\n') + '\nint TWPartitionManager::Run_Backup(bool adbbackup) {\n\tFullDataBackup full_data;'))
+edit('partitionmanager.cpp', sub1('#include <algorithm>\n', '#include <algorithm>\n#include <fstream>\n#include <string>\n'))
+edit('partitionmanager.cpp', sub1('LOGINFO("Backup_Folder is: \'%s\'\\n", part_settings.Backup_Folder.c_str());',
+     'LOGINFO("Backup_Folder is: \'%s\'\\n", part_settings.Backup_Folder.c_str());\n\tfull_data.folder = part_settings.Backup_Folder;'))
+
+# An unreadable file is listed and skipped instead of failing the whole backup
+APPEND_C = r'''	if (getenv("TW_BACKUP_FULL") != NULL)
+	{
+		int err = 0;
+		if (lstat(realname, &s) != 0)
+			err = errno;
+		else if (S_ISREG(s.st_mode))
+		{
+			char byte;
+			int fd = open(realname, O_RDONLY);
+			if (fd < 0 || (s.st_size > 0 && read(fd, &byte, 1) != 1))
+				err = errno ? errno : EIO;
+			if (fd >= 0)
+				close(fd);
+		}
+		if (err != 0)
+		{
+			FILE *skipped = fopen("/tmp/tw_skipped.log", "a");
+			if (skipped != NULL)
+			{
+				fprintf(skipped, "%s: %s\n", realname, strerror(err));
+				fclose(skipped);
+			}
+			return 0;
+		}
+	}
+
+'''
+edit('libtar/append.c', sub1('\tif (lstat(realname, &s) != 0)\n', APPEND_C + '\tif (lstat(realname, &s) != 0)\n'))
+
+def skip_dirs(s):
+    i = s.index('int twrpTar::Generate_TarList(')
+    j = s.index('closedir(d);\n\t\treturn -1;', i)
+    s = s[:j] + '''if (getenv("TW_BACKUP_FULL") != NULL) {
+			FILE* skipped = fopen("/tmp/tw_skipped.log", "a");
+			if (skipped != NULL) {
+				fprintf(skipped, "%s/ (folder contents)\\n", Path.c_str());
+				fclose(skipped);
+			}
+			return 0;
+		}
+		return -1;''' + s[j + len('closedir(d);\n\t\treturn -1;'):]
+    return s
+edit('twrpTar.cpp', skip_dirs)
+
+edit('gui/theme/common/portrait.xml', sub1('''<data variable="tw_use_compression"/>
+			</checkbox>''', '''<data variable="tw_use_compression"/>
+			</checkbox>
+
+			<checkbox>
+				<placement x="%indent%" y="%row5_y%"/>
+				<text>{@fmx_full_data=Allow /data backup without exclusions}</text>
+				<data variable="tw_backup_full"/>
+			</checkbox>'''))
+for lang, text in (('en', 'Allow /data backup without exclusions'), ('ru', 'Разрешить бэкапить /data без исключений')):
+    edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="fmx_full_data">{text}</string>\n</resources>'))
