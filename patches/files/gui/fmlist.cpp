@@ -24,20 +24,17 @@ int gui_changePage(std::string newPage);
 namespace {
 
 struct Node { int depth; std::string name, path; bool dir, open; };
-struct Row { size_t line; std::string text; };
 
 std::vector<Node> tree;
 std::vector<std::string> lines;
-std::vector<Row> rows;
 std::string file_path, load_error;
-size_t selected_line = 0;
-bool dirty = false, crlf = false, final_newline = true, ready = false;
+bool dirty = false, crlf = false, final_newline = true, ready = false, was_empty = false;
+int text_generation = 0;
 int generation = 0;   // new content: lists scroll back to the top
 int revision = 0;     // changed content: lists redraw
 
 const size_t MAX_SIZE = 256 * 1024;
 const size_t MAX_LINES = 4000;
-const size_t ROW_CHARS = 40;
 
 std::vector<size_t> visible_nodes()
 {
@@ -50,33 +47,6 @@ std::vector<size_t> visible_nodes()
 		out.push_back(i);
 	}
 	return out;
-}
-
-// long lines are wrapped, counting UTF-8 characters rather than bytes
-void build_rows()
-{
-	rows.clear();
-	for (size_t i = 0; i < lines.size(); i++) {
-		std::string text = lines[i];
-		for (size_t tab = text.find('\t'); tab != std::string::npos; tab = text.find('\t'))
-			text.replace(tab, 1, "    ");
-		bool first = true;
-		size_t pos = 0;
-		do {
-			size_t end = pos, chars = 0;
-			while (end < text.size() && chars < ROW_CHARS) {
-				end++;
-				while (end < text.size() && (text[end] & 0xC0) == 0x80)
-					end++;
-				chars++;
-			}
-			std::string prefix = first ? std::to_string(i + 1) + "  " : "      ";
-			rows.push_back({i, prefix + text.substr(pos, end - pos)});
-			pos = end;
-			first = false;
-		} while (pos < text.size());
-	}
-	revision++;
 }
 
 std::string pretty_json(const std::string& in)
@@ -111,12 +81,6 @@ std::string pretty_json(const std::string& in)
 	return out;
 }
 
-void changed()
-{
-	dirty = true;
-	build_rows();
-}
-
 } // namespace
 
 void FmTree_Clear()
@@ -133,13 +97,11 @@ void FmTree_Add(int depth, const std::string& name, const std::string& path, boo
 bool FmText_Load(const std::string& path)
 {
 	lines.clear();
-	rows.clear();
 	file_path = path;
 	load_error.clear();
 	dirty = crlf = ready = false;
 	final_newline = true;
-	selected_line = 0;
-	generation++;
+	text_generation++;
 
 	struct stat st;
 	if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -173,6 +135,7 @@ bool FmText_Load(const std::string& path)
 			&& std::count(data.begin(), data.end(), '\n') <= 1)
 		data = pretty_json(data) + "\n";
 
+	was_empty = data.empty();
 	final_newline = data.empty() || data[data.size() - 1] == '\n';
 	size_t newlines = std::count(data.begin(), data.end(), '\n'), pairs = 0;
 	for (size_t p = data.find("\r\n"); p != std::string::npos; p = data.find("\r\n", p + 2))
@@ -194,7 +157,6 @@ bool FmText_Load(const std::string& path)
 		return false;
 	}
 	ready = true;
-	build_rows();
 	return true;
 }
 
@@ -202,49 +164,9 @@ const std::string& FmText_Error() { return load_error; }
 bool FmText_Dirty() { return dirty; }
 bool FmText_Ready() { return ready; }
 
-void FmText_Select(size_t line)
-{
-	if (line >= lines.size())
-		return;
-	selected_line = line;
-	DataManager::SetValue("tw_fm_line", lines[line]);
-	DataManager::SetValue("tw_fm_line_no", std::to_string(line + 1));
-}
-
-void FmText_Apply(const std::string& text)
-{
-	if (selected_line < lines.size() && lines[selected_line] != text) {
-		lines[selected_line] = text;
-		changed();
-	}
-}
-
-void FmText_Insert(const std::string& text)
-{
-	if (!ready)
-		return;
-	size_t at = lines.empty() ? 0 : std::min(selected_line + 1, lines.size());
-	lines.insert(lines.begin() + at, text);
-	selected_line = at;
-	changed();
-}
-
-void FmText_Delete()
-{
-	if (selected_line < lines.size()) {
-		lines.erase(lines.begin() + selected_line);
-		changed();
-	}
-}
-
-void FmText_Append()
-{
-	if (!ready)
-		return;
-	lines.push_back("");
-	changed();
-	FmText_Select(lines.size() - 1);
-}
+std::vector<std::string>& FmText_Lines() { return lines; }
+void FmText_Changed() { dirty = true; }
+int FmText_Generation() { return text_generation; }
 
 // Written to a temporary file first, so a failure never leaves a half-written original
 bool FmText_Save()
@@ -253,7 +175,9 @@ bool FmText_Save()
 	if (!ready)
 		return false;
 	std::string data;
-	for (size_t i = 0; i < lines.size(); i++) {
+	// an empty file left empty stays empty
+	bool keep_empty = was_empty && lines.size() == 1 && lines[0].empty();
+	for (size_t i = 0; i < lines.size() && !keep_empty; i++) {
 		data += lines[i];
 		if (i + 1 < lines.size() || final_newline)
 			data += crlf ? "\r\n" : "\n";
@@ -309,11 +233,8 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mFolderIcon = LoadAttrImage(child, "folder");
 		mFileIcon = LoadAttrImage(child, "file");
 	}
-	child = FindNode(node, "data");
-	mTree = child && child->first_attribute("mode")
-		&& std::string(child->first_attribute("mode")->value()) == "tree";
 	int w = 0, h = 0;
-	if (mTree && mFolderIcon && mFolderIcon->GetResource()) {
+	if (mFolderIcon && mFolderIcon->GetResource()) {
 		w = mFolderIcon->GetWidth();
 		h = mFolderIcon->GetHeight();
 	}
@@ -346,16 +267,11 @@ int GUIFmList::Update(void)
 
 size_t GUIFmList::GetItemCount()
 {
-	return mTree ? visible_nodes().size() : rows.size();
+	return visible_nodes().size();
 }
 
 void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 {
-	if (!mTree) {
-		if (index < rows.size())
-			RenderStdItem(yPos, selected, NULL, rows[index].text.c_str());
-		return;
-	}
 	std::vector<size_t> vis = visible_nodes();
 	if (index >= vis.size())
 		return;
@@ -369,13 +285,6 @@ void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 
 void GUIFmList::NotifySelect(size_t index)
 {
-	if (!mTree) {
-		if (index < rows.size()) {
-			FmText_Select(rows[index].line);
-			gui_changePage("fm_line");
-		}
-		return;
-	}
 	std::vector<size_t> vis = visible_nodes();
 	if (index >= vis.size())
 		return;

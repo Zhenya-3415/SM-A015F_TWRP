@@ -1248,9 +1248,9 @@ edit('gui/action.cpp', lambda s: '#include <algorithm>\n' + s)
 
 # 19. Search tree and text editor as native TWRP lists
 import shutil
-for name in ('fmlist.cpp', 'fmlist.hpp'):
+for name in ('fmlist.cpp', 'fmlist.hpp', 'fmeditor.cpp'):
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
-edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",'))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",\n        "fmeditor.cpp",'))
 edit('gui/objects.hpp', sub1('class GUIScrollList : public', 'class GUIFmList;\nclass GUIScrollList : public'))
 edit('gui/objects.hpp', sub1('class GUIListBox : public GUIScrollList', """class GUIFmList : public GUIScrollList
 {
@@ -1263,8 +1263,43 @@ public:
 protected:
 	ImageResource* mFolderIcon;
 	ImageResource* mFileIcon;
-	bool mTree;
 	int mGeneration, mRevision;
+};
+
+class GUIFmEditor : public GUIObject, public RenderObject, public ActionObject
+{
+public:
+	GUIFmEditor(xml_node<>* node);
+	virtual int Render(void);
+	virtual int Update(void);
+	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
+protected:
+	struct EdRow { size_t line, from, to; };
+	struct EdKey { int x, y, w, h, code; std::string label; };
+	int textTop() const;
+	int keysTop() const;
+	size_t pageRows() const;
+	size_t cursorRow() const;
+	void sync();
+	void layoutText();
+	void showCursor();
+	void placeCursor(size_t row, int col);
+	void remember(int kind);
+	void modified();
+	void type(const std::string& text);
+	void enter();
+	void backspace();
+	void move(int key);
+	void press(int key);
+	void buildKeys();
+	void drawText(int x, int y, const std::string& s, FontResource* font, const COLOR& c, int max_w);
+	FontResource* mFont;
+	FontResource* mKeyFont;
+	COLOR mTextColor, mBackColor, mKeyColor, mAccentColor;
+	std::vector<EdRow> mRows;
+	std::vector<EdKey> mKeys;
+	int mCharW, mLineH, mCols, mPressed, mDragY;
+	bool mRedraw, mDragging;
 };
 
 class GUIListBox : public GUIScrollList"""))
@@ -1275,13 +1310,19 @@ edit('gui/pages.cpp', sub1('else if (type == "listbox")', """else if (type == "f
 			mRenders.push_back(element);
 			mActions.push_back(element);
 		}
+		else if (type == "fmeditor")
+		{
+			GUIFmEditor* element = new GUIFmEditor(child);
+			mObjects.push_back(element);
+			mRenders.push_back(element);
+			mActions.push_back(element);
+		}
 		else if (type == "listbox")"""))
 
 FMTEXT_CPP = r"""
 int GUIAction::fmtext(std::string arg)
 {
 	std::string back = DataManager::GetStrValue("tw_fm_return");
-	std::string line = DataManager::GetStrValue("tw_fm_line");
 	std::string next = "fm_editor";
 	DataManager::SetValue("tw_fm_msg", "");
 	if (arg == "rename") {
@@ -1294,20 +1335,6 @@ int GUIAction::fmtext(std::string arg)
 		DataManager::SetValue("tw_fm_return", "filemanageroptions");
 		FmText_Load(path);
 		DataManager::SetValue("tw_fm_msg", FmText_Error());
-	} else if (arg == "apply") {
-		FmText_Apply(line);
-	} else if (arg == "insert") {
-		FmText_Apply(line);
-		FmText_Insert("");
-		DataManager::SetValue("tw_fm_line", "");
-		next = "";
-	} else if (arg == "delete") {
-		FmText_Delete();
-	} else if (arg == "add") {
-		if (!FmText_Ready())
-			return 0;
-		FmText_Append();
-		next = "fm_line";
 	} else if (arg == "save" || arg == "savequit") {
 		bool ok = FmText_Save();
 		DataManager::SetValue("tw_fm_msg", ok ? "Сохранено" : FmText_Error());
@@ -1318,8 +1345,7 @@ int GUIAction::fmtext(std::string arg)
 	} else if (arg == "discard") {
 		next = back;
 	}
-	if (!next.empty())
-		gui_changePage(next);
+	gui_changePage(next);
 	return 0;
 }
 """
@@ -1334,17 +1360,10 @@ def editor_pages():
     keys = lambda arg: ''.join(f'<action><touch key="{k}"/><action function="fmtext">{arg}</action></action>\n' for k in ('back', 'home'))
     out = ('<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_fm_name%') + lst('tree', 1450)
            + nav('fm_search') + '</page>\n')
-    out += ('<page name="fm_editor">\n' + head(FM, '%tw_fm_open%') + caption('%tw_fm_msg%', '%row1_y%')
-            + lst('text', 1200).replace('%row1_y%', '%row2_y%')
-            + act('{@fmx_add_line=Add line}', '%indent%', '%row21a_y%', 'add')
-            + act('{@fmx_save=Save}', '%center_x%', '%row21a_y%', 'save') + keys('close') + '</page>\n')
-    out += ('<page name="fm_line">\n' + head(FM, '{@fmx_line=Line} %tw_fm_line_no%')
-            + caption('{@fmx_enter_line=Edit the line:}') + inp('tw_fm_line', 1024, '<action function="fmtext">apply</action>')
-            + act('{@fmx_apply=Apply}', '%indent%', '500', 'apply') + act('{@fmx_new_below=New line below}', '%center_x%', '500', 'insert')
-            + act('{@fmx_del_line=Delete line}', '%indent%', '700', 'delete')
-            + '<template name="keyboardtemplate"/>\n'
-            + '<action><touch key="back"/><action function="page">fm_editor</action></action>\n'
-            + '<action><touch key="home"/><action function="fmtext">close</action></action>\n</page>\n')
+    out += ('<page name="fm_editor">\n' + head('%tw_fm_msg%', '%tw_fm_open%')
+            + '<fmeditor><placement x="0" y="%row1_y%" w="1080" h="1520"/><font resource="fixed"/><keyfont resource="font_m"/>'
+            + '<color text="%text_color%" background="%background_color%" key="#404040" accent="%accent_color%"/></fmeditor>\n'
+            + keys('close') + '</page>\n')
     out += ('<page name="fm_unsaved">\n' + head(FM, '{@fmx_unsaved=There are unsaved changes}')
             + act('{@fmx_save=Save}', '%indent%', '%row8_y%', 'savequit') + act('{@fmx_discard=Do not save}', '%center_x%', '%row8_y%', 'discard')
             + nav('fm_editor') + '</page>\n')
@@ -1356,9 +1375,7 @@ for name, en, ru in (
         ('fmx_enter_rename', 'Enter a new name:', 'Введите новое название:'),
         ('fmx_enter_search', 'Enter a part of the name:', 'Введите часть названия для поиска:'),
         ('fmx_enter_perms', 'Enter permissions as digits, e.g. 755:', 'Введите права числом (например 755):'),
-        ('fmx_enter_line', 'Edit the line:', 'Измените строку:'),
-        ('fmx_line', 'Line', 'Строка'), ('fmx_add_line', 'Add line', 'Добавить строку'), ('fmx_save', 'Save', 'Сохранить'),
-        ('fmx_new_below', 'New line below', 'Строка ниже'), ('fmx_del_line', 'Delete line', 'Удалить строку'),
+        ('fmx_save', 'Save', 'Сохранить'),
         ('fmx_unsaved', 'There are unsaved changes', 'Есть несохранённые изменения'), ('fmx_discard', 'Do not save', 'Не сохранять')):
     for lang, text in (('en', en), ('ru', ru)):
         edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="{name}">{text}</string>\n</resources>'))
