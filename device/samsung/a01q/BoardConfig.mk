@@ -80,6 +80,8 @@ TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
 BOARD_USES_QCOM_FBE_DECRYPTION := true
 BOARD_USES_METADATA_PARTITION := true
+# kernel 4.9 only knows fscrypt v1 policies (backup/restore of encrypted folders)
+TW_USE_FSCRYPT_POLICY := 1
 
 # Dynamic partitions (SUPER from A01Q_EUR_OPEN.pit: 7714816 sectors x 512 B)
 BOARD_SUPER_PARTITION_SIZE := 3949985792

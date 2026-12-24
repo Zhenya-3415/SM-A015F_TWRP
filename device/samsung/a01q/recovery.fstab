@@ -4,6 +4,8 @@ product  /product    ext4 ro wait,logical
 odm      /odm        ext4 ro wait,logical
 /dev/block/bootdevice/by-name/userdata /data f2fs noatime,nosuid,nodev wait,check,fileencryption=ice,quota,reservedsize=128M
 /dev/block/bootdevice/by-name/userdata /data ext4 noatime,nosuid,nodev wait,check,fileencryption=ice,quota,reservedsize=128M
+# holds the Qualcomm clock offset (/persist/time)
+/dev/block/bootdevice/by-name/persist /persist ext4 ro,noatime recoveryonly
 /dev/block/bootdevice/by-name/cache /cache ext4 defaults recoveryonly
 /dev/block/bootdevice/by-name/boot /boot emmc defaults recoveryonly
 /dev/block/bootdevice/by-name/recovery /recovery emmc defaults recoveryonly

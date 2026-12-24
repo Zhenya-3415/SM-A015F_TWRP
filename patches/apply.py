@@ -1277,3 +1277,180 @@ edit('partitionmanager.cpp', sub1('gui_msg(Msg(msg::kHighlight, "restore_complet
 		ksu_expand();
 	gui_msg(Msg(msg::kHighlight, "restore_completed='''))
 edit('partitionmanager.cpp', sub1('#include <fstream>\n', '#include <fstream>\n#include <sys/xattr.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n'))
+
+# 19. Search results as a folding tree in the GUI
+ROWS_S = 12
+TREE_CPP = r'''
+struct FmNode { int depth; std::string name, path; bool dir, open; };
+static std::vector<FmNode> fm_nodes;
+static size_t fm_top = 0;
+#define FM_ROWS 12
+
+static void fm_search(const std::string& dir, const std::string& query, int depth, int& found,
+		std::vector<std::string>& trail, size_t& shown)
+{
+	DIR* d = opendir(dir.c_str());
+	if (!d)
+		return;
+	while (dirent* e = readdir(d)) {
+		std::string n = e->d_name;
+		if (n == "." || n == ".." || found >= 200)
+			continue;
+		std::string full = (dir == "/" ? "" : dir) + "/" + n;
+		if (full == "/proc" || full == "/sys" || full == "/dev")
+			continue;
+		struct stat st;
+		bool isdir = lstat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+		std::string low = n;
+		for (size_t i = 0; i < low.size(); i++)
+			low[i] = tolower(low[i]);
+		bool match = low.find(query) != std::string::npos;
+		if (match) {
+			// add the parent folders that are not in the tree yet
+			for (; shown < trail.size(); shown++) {
+				std::string parent = dir;
+				for (size_t up = trail.size() - 1; up > shown; up--)
+					parent = parent.substr(0, parent.find_last_of('/'));
+				fm_nodes.push_back({(int)shown, trail[shown], parent, true, true});
+			}
+			fm_nodes.push_back({(int)trail.size(), n, full, isdir, true});
+			found++;
+		}
+		if (isdir && depth < 12) {
+			trail.push_back(n);
+			// a matching folder is already in the tree
+			if (match)
+				shown = trail.size();
+			fm_search(full, query, depth + 1, found, trail, shown);
+			trail.pop_back();
+			if (shown > trail.size())
+				shown = trail.size();
+		}
+	}
+	closedir(d);
+}
+
+static std::vector<size_t> fm_visible()
+{
+	std::vector<size_t> out;
+	int hidden_below = -1;
+	for (size_t i = 0; i < fm_nodes.size(); i++) {
+		if (hidden_below >= 0 && fm_nodes[i].depth > hidden_below)
+			continue;
+		hidden_below = fm_nodes[i].dir && !fm_nodes[i].open ? fm_nodes[i].depth : -1;
+		out.push_back(i);
+	}
+	return out;
+}
+
+static void fm_render()
+{
+	std::vector<size_t> vis = fm_visible();
+	while (fm_top >= vis.size() && fm_top > 0)
+		fm_top = fm_top > FM_ROWS ? fm_top - FM_ROWS : 0;
+	for (size_t row = 0; row < FM_ROWS; row++) {
+		std::string text;
+		if (fm_top + row < vis.size()) {
+			const FmNode& n = fm_nodes[vis[fm_top + row]];
+			for (int i = 0; i < n.depth && i < 8; i++)
+				text += ". ";
+			if (n.dir)
+				text += n.open ? "[-] " : "[+] ";
+			std::string name = n.name;
+			if (name.size() > 40) {
+				size_t cut = 37;
+				while (cut > 0 && (name[cut] & 0xC0) == 0x80)
+					cut--;
+				name = name.substr(0, cut) + "...";
+			}
+			text += name + (n.dir ? "/" : "");
+		}
+		DataManager::SetValue("tw_sr" + std::to_string(row), text);
+	}
+	std::string info = "0";
+	if (!vis.empty())
+		info = std::to_string(fm_top + 1) + "-" + std::to_string(std::min(fm_top + FM_ROWS, vis.size()))
+			+ " / " + std::to_string(vis.size());
+	DataManager::SetValue("tw_sr_info", info);
+}
+
+int GUIAction::fmtree(std::string arg)
+{
+	if (arg == "up")
+		fm_top = fm_top > FM_ROWS ? fm_top - FM_ROWS : 0;
+	else if (arg == "down") {
+		if (fm_top + FM_ROWS < fm_visible().size())
+			fm_top += FM_ROWS;
+	} else {
+		std::vector<size_t> vis = fm_visible();
+		size_t at = fm_top + atoi(arg.c_str());
+		if (at >= vis.size())
+			return 0;
+		FmNode& n = fm_nodes[vis[at]];
+		if (n.dir)
+			n.open = !n.open;
+		DataManager::SetValue("tw_sr_path", n.path);
+	}
+	fm_render();
+	return 0;
+}
+
+'''
+def tree_cpp(s):
+    i = s.index('static void fm_search(')
+    j = s.index('static std::string fm_json(', i)
+    s = s[:i] + s[j:]
+    s = sub1('static int fm_run(', TREE_CPP.lstrip('\n') + 'static int fm_run(')(s)
+    i = s.index('int found = 0;\n\t\t\tsize_t shown = 0;')
+    j = s.index('status = 0;', i)
+    s = s[:i] + '''int found = 0;
+			size_t shown = 0;
+			std::vector<std::string> trail;
+			fm_nodes.clear();
+			fm_top = 0;
+			fm_search(target, query, 0, found, trail, shown);
+			fm_render();
+			DataManager::SetValue("tw_sr_path", target);
+			gui_print("Найдено: %i%s\\n", found, found >= 200 ? " (показаны первые)" : "");
+			''' + s[j:]
+    return sub1('operation_end(status);\n\treturn 0;\n}\n\nstatic void fm_count', 'operation_end(status);\n\treturn 0;\n}\n\nstatic void fm_count')(s) if False else s
+edit('gui/action.cpp', tree_cpp)
+# open the tree once the search operation has finished
+def after_search(s):
+    i = s.index('int GUIAction::fm(std::string arg)')
+    k = s.index('operation_end(status);', i) + len('operation_end(status);')
+    return s[:k] + '\n\tif (arg == "search" && status == 0)\n\t\tgui_changePage("fm_results");' + s[k:]
+edit('gui/action.cpp', after_search)
+edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmtree(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmtree);'))
+
+def results_page():
+    out = '<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_sr_info%')
+    for n in range(ROWS_S):
+        out += (f'<button style="tab"><condition var1="tw_sr{n}" op="!=" var2=""/>'
+                f'<placement x="%indent%" y="{260 + n * 100}" w="%content_width%" h="%tab_height%"/>'
+                f'<text>%tw_sr{n}%</text><actions><action function="fmtree">{n}</action></actions></button>\n')
+    out += '<text style="text_m"><placement x="%indent%" y="1480"/><text>%tw_sr_path%</text></text>\n'
+    out += btn('{@fmx_up=Page up}', '%indent%', '%row21a_y%', [('fmtree', 'up')])
+    out += btn('{@fmx_down=Page down}', '%center_x%', '%row21a_y%', [('fmtree', 'down')])
+    return out + nav('fm_search') + '</page>\n'
+edit('gui/theme/common/portrait.xml', sub1('<page name="filemanageroptions">', results_page() + '<page name="filemanageroptions">'))
+for lang, up, down in (('en', 'Page up', 'Page down'), ('ru', 'Выше', 'Ниже')):
+    edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="fmx_up">{up}</string>\n\t<string name="fmx_down">{down}</string>\n</resources>'))
+
+# 20. Change file system: two columns, FAT32/exFAT left, F2FS/EXT4 right
+def fs_columns(s):
+    i = s.index('<page name="selectfilesystem">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    for label, x, y in (('FAT32', 'indent', 'row18a_y'), ('exFAT', 'indent', 'row21a_y'),
+                        ('F2FS', 'center_x', 'row18a_y'), ('EXT4', 'center_x', 'row21a_y')):
+        page, n = re.subn(r'<placement x="%\w+%" y="%\w+%"/>(\s*<text>' + label + '</text>)',
+                          f'<placement x="%{x}%" y="%{y}%"/>\\1', page)
+        assert n == 1, label
+    return s[:i] + page + s[j:]
+edit('gui/theme/common/portrait.xml', fs_columns)
+
+# The file system of the card's first partition has a value before any tap
+edit('data.cpp', sub1('mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");', 'mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");\n\tmData.SetValue("tw_sd_p1_fs", "vfat");'))
+edit('gui/action.cpp', lambda s: '#include <algorithm>\n' + s)

@@ -128,6 +128,8 @@ card() {
   [ -b ${CARD}p2 ] || die "перезагрузите recovery и повторите"
   if [ "$2" = exfat ]; then mkexfatfs ${CARD}p1; else mkfs.fat ${CARD}p1; fi || die "форматирование данных"
   mke2fs -t ext4 -F -L TWRP_STOCK ${CARD}p2 >/dev/null || die "форматирование бэкапов"
+  echo "Раздел копий для аддонов: ${CARD}p2 (TWRP_STOCK)"
+  echo "Подключается в $S только при установке и откате аддонов"
   echo "Готово. Перезагрузите recovery."
 }
 
