@@ -1009,10 +1009,12 @@ edit('exclude.cpp', sub1('return check_absolute_skip_dirs(normalized);', '''if (
 
 def optional_exclusions(s):
     for p in ('data/com.google.android.music/files', 'per_boot', 'vendor/dumpsys', 'cache',
-              'misc/apexdata/com.android.art', 'extm', 'gsi', 'system/users/0/package-restrictions.xml'):
+              'misc/apexdata/com.android.art', 'extm', 'gsi'):
         a = f'backup_exclusions.add_absolute_dir("/data/{p}");'
         assert s.count(a) == 1, a
         s = s.replace(a, a.replace('add_absolute_dir', 'add_optional_dir'))
+    # disabled and hidden apps are always backed up
+    s = sub1('backup_exclusions.add_absolute_dir("/data/system/users/0/package-restrictions.xml");', '')(s)
     s = sub1('ExcludeAll(Mount_Point + "/system/storage.xml");', '''wipe_exclusions.add_absolute_dir(Mount_Point + "/system/storage.xml");
 		backup_exclusions.add_optional_dir(Mount_Point + "/system/storage.xml");''')(s)
     return sub1('backup_exclusions.add_absolute_dir(s1);', 'backup_exclusions.add_optional_dir(s1);')(s)
