@@ -1122,3 +1122,19 @@ edit('gui/theme/common/portrait.xml', sub1('''<data variable="tw_use_compression
 			</checkbox>'''))
 for lang, text in (('en', 'Allow /data backup without exclusions'), ('ru', 'Разрешить бэкапить /data без исключений')):
     edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="fmx_full_data">{text}</string>\n</resources>'))
+
+# 17. KernelSU modules.img is backed up unless its declared size is absurd (known 1-2 TB bug).
+#     Also upstream counted excluded *files* in the backup size, so free-space checks failed.
+def ksu_img(s):
+    s = sub1('backup_exclusions.add_absolute_dir("/data/adb/ksu/modules.img");', '')(s)
+    return sub1('tar.part_settings = part_settings;', '''struct stat ksu;
+	if (Mount_Point == "/data" && stat("/data/adb/ksu/modules.img", &ksu) == 0 && (unsigned long long)ksu.st_size > (4ULL << 30))
+		gui_print_color("warning", "KernelSU modules.img раздут (%llu ГБ) и НЕ попадёт в бэкап\\n", (unsigned long long)ksu.st_size >> 30);
+	tar.part_settings = part_settings;''')(s)
+edit('partition.cpp', ksu_img)
+edit('exclude.cpp', sub1('if (check_absolute_skip_dirs(normalized))', '''struct stat ksu;
+	if (normalized == "/data/adb/ksu/modules.img" && stat(normalized.c_str(), &ksu) == 0 && (unsigned long long)ksu.st_size > (4ULL << 30))
+		return true;
+	if (check_absolute_skip_dirs(normalized))'''))
+edit('exclude.cpp', sub1('} else if (st.st_mode & S_IFREG || st.st_mode & S_IFLNK) {',
+     '} else if ((st.st_mode & S_IFREG || st.st_mode & S_IFLNK) && !check_skip_dirs(FullPath)) {'))
