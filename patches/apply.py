@@ -1449,8 +1449,7 @@ def add_icons(s):
         extra = f'<icon resource="{name}"/>'
         if key in look['DANGEROUS']:
             name += '_red'
-            button = re.sub(r'<image resource="main_button\w*"\s*/>', '', button)
-            extra = f'<icon resource="{name}"/><image resource="{kind}_danger"/>'
+            extra = f'<icon resource="{name}"/>'
         used_icons.add(name)
         return button.replace(label.group(0), label.group(0) + extra)
     return re.sub(r'<button\b.*?</button>', one, s, flags=re.S)
@@ -1469,26 +1468,28 @@ def main_page(s):
     def when(*pairs):
         return '<conditions>' + ''.join(f'<condition var1="{v}" var2="{x}"/>' for v, x in pairs) + '</conditions>'
 
-    # rows of 64 pixels: the name at the left, the value at the right edge of the card
-    def row(n, name, value, cond=(), color='%text_color%'):
+    # blocks of the card: a small name over a large value
+    def cell(x, y, name, value, cond=(), color='%text_color%'):
         c = when(*cond) if cond else ''
-        y = 291 + 64 * n
-        return (f'<text color="#A7A59F">{c}<font resource="font_s"/><placement x="112" y="{y}"/><text>{name}</text></text>\n'
-                f'<text color="{color}">{c}<font resource="font_s"/><placement x="968" y="{y}" placement="1"/>'
+        return (f'<text color="#A7A59F">{c}<font resource="font_s"/><placement x="{x}" y="{y}"/><text>{name}</text></text>\n'
+                f'<text color="{color}">{c}<font resource="font_l"/><placement x="{x}" y="{y + 46}"/>'
                 f'<text>{value}</text></text>\n')
 
     card = ''
-    for sd, rows in (('0', 3), ('1', 4)):
-        card += f'<image>{when(("tw_sd_home", sd))}<image resource="status_card{rows}"/><placement x="36" y="272"/></image>\n'
-    card += row(0, '{@st_battery=Battery}', '%tw_battery%')
-    card += row(1, '{@st_internal=Internal storage}', '%tw_int_free%')
-    card += row(2, '{@st_sd=SD card}', '%tw_sd_free%', [('tw_sd_home', 1)])
-    for n, sd in ((2, '0'), (3, '1')):
-        here_ = [('tw_sd_home', sd)]
-        card += row(n, '{@st_data=Data}', '{@st_locked=Encrypted}',
-                    here_ + [('tw_is_encrypted', 1), ('tw_is_decrypted', 0)], '%accent_color%')
-        card += row(n, '{@st_data=Data}', '{@st_open=Decrypted}', here_ + [('tw_is_decrypted', 1)])
-        card += row(n, '{@st_data=Data}', '{@st_plain=Not encrypted}', here_ + [('tw_is_encrypted', 0)])
+    for sd, name in (('0', 'status_card1'), ('1', 'status_card2')):
+        card += f'<image>{when(("tw_sd_home", sd))}<image resource="{name}"/><placement x="36" y="272"/></image>\n'
+    card += cell(112, 286, '{@st_battery=Battery}', '%tw_battery%')
+    card += cell(548, 286, '{@st_data=Data}', '{@st_locked=Encrypted}',
+                 [('tw_is_encrypted', 1), ('tw_is_decrypted', 0)], '%accent_color%')
+    card += cell(548, 286, '{@st_data=Data}', '{@st_open=Decrypted}', [('tw_is_decrypted', 1)])
+    card += cell(548, 286, '{@st_data=Data}', '{@st_plain=Not encrypted}', [('tw_is_encrypted', 0)])
+    card += cell(112, 418, '{@st_internal=Internal storage}', '%tw_int_free%')
+    card += cell(548, 418, '{@st_sd=SD card}', '%tw_sd_free%', [('tw_sd_home', 1)])
+    old = '<text>{@twrp_header=Team Win Recovery Project}</text>'
+    assert page.count(old) == 1
+    page = page.replace(old, '<text>TWRP</text>')
+    page = re.sub(r'<text style="text_l">(\s*<placement[^>]*/>\s*<text>TWRP</text>)',
+                  r'<text color="%accent_color%"><font resource="font_l"/>\1', page)
     page = page.replace('<template name="page"/>', '<template name="page"/>\n' + card, 1)
     return s[:i] + page + s[j:]
 edit('gui/theme/common/portrait.xml', main_page)
@@ -1539,8 +1540,7 @@ def resources(s):
         lines += f'\t\t<image name="{name}" filename="{filename}" retainaspect="1"/>\n'
     for key in palettes:
         lines += f'\t\t<image name="icb_palette_{key}_fixed" filename="icb_palette_{key}" retainaspect="1"/>\n'
-    for name in ('status_card3', 'status_card4', 'main_button_danger', 'main_button_half_height_danger',
-                 'main_button_half_height_full_width_danger'):
+    for name in ('status_card1', 'status_card2'):
         lines += f'\t\t<image name="{name}" filename="{name}"/>\n'
     s = sub1('<image name="main_button" filename="main_button"/>',
              '<image name="main_button" filename="main_button"/>\n' + lines)(s)
@@ -1549,8 +1549,30 @@ def resources(s):
                         ('accent_color_semitransparent', palettes[default][0] + '30')):
         s, n = re.subn(rf'<variable name="{name}" value="[^"]*"/>', f'<variable name="{name}" value="{value}"/>', s)
         assert n == 1, name
+    s = sub1('<image name="folder" filename="folder"/>', '<image name="folder" filename="folder_{pal}"/>')(s) \
+        if '<image name="folder" filename="folder"/>' in s else \
+        re.sub(r'(<image name="folder" filename=)"folder"', r'\1"folder_{pal}"', s)
+    assert 'folder_{pal}' in s
+    # a dark header like the rest of the screen instead of a solid accent bar
+    s, n = re.subn(r'<fill color="%accent_color%">(\s*<placement x="0" y="0" w="%screen_width%" h="%header_height%"/>)',
+                   r'<fill color="%background_color%">\1', s)
+    assert n >= 1
+    # the keyboards: cards on the common ground
+    s = s.replace('<background color="#111111"/>', f'<background color="{look["BACKGROUND"]}"/>')
+    s, n = re.subn(r'(<key-(?:alphanumeric|other) color=)"#111111"', rf'\1"{look["CARD"]}"', s)
+    assert n >= 2
+    s = s.replace('textcolor="#5b5b5bff"', f'textcolor="{look["MUTED"]}"')
     return s.replace('#0090CA80', '#FFFFFF40')
 edit('gui/theme/portrait_hdpi/ui.xml', resources)
+
+# tabs: cards instead of accent bars
+def tabs(s):
+    def one(m):
+        return m.group(0).replace('<fill color="%accent_color%"', f'<fill color="{look["CARD"]}"')
+    s, n = re.subn(r'<template name="tabs_\w+">.*?</template>', one, s, flags=re.S)
+    assert n
+    return s
+edit('gui/theme/portrait_hdpi/ui.xml', tabs)
 
 for lang, col in (('ru', 1), ('en', 2)):
     words = [('palette_btn', 'Цвета', 'Colours'), ('st_battery', 'Заряд', 'Battery'),
@@ -1559,6 +1581,12 @@ for lang, col in (('ru', 1), ('en', 2)):
              ('st_open', 'Расшифрована', 'Decrypted'), ('st_plain', 'Не зашифрована', 'Not encrypted')]
     words += [(f'pal_{k}', v[1], v[2]) for k, v in palettes.items()]
     extra = ''.join(f'\t<string name="{w[0]}">{w[col]}</string>\n' for w in words)
+    if lang == 'ru':
+        def short(s):
+            s, n = re.subn(r'(<string name="backup_btn">)[^<]*(</string>)', r'\1Бэкап\2', s)
+            assert n == 1
+            return s
+        edit('gui/theme/common/languages/ru.xml', short)
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>', extra + '\t</resources>'))
 
 # the palette is applied while the theme loads: {pal} in picture names and the accent colours

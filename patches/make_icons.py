@@ -21,20 +21,19 @@ def card(name, size, box, border=None, scale=4):
                                          outline=border, width=4 * scale if border else 0)
     im.resize(size, Image.LANCZOS).save(os.path.join(out, name + '.png'))
 
-for suffix, border in (('', None), ('_danger', look['DANGER'])):
-    card('main_button' + suffix, (504, 288), (36, 32, 468, 256), border)
-    card('main_button_half_height' + suffix, (504, 192), (36, 32, 468, 160), border)
-    card('main_button_half_height_full_width' + suffix, (1008, 192), (36, 32, 972, 160), border)
-# the state of the phone: three rows, or four with an SD card, thin lines between them
-for rows in (3, 4):
-    height, scale = 16 + 64 * rows, 4
-    im = Image.new('RGBA', (1008 * scale, height * scale))
+card('main_button', (504, 288), (36, 32, 468, 256))
+card('main_button_half_height', (504, 192), (36, 32, 468, 160))
+card('main_button_half_height_full_width', (1008, 192), (36, 32, 972, 160))
+# the state of the phone: two rows of blocks, the lower one split only when there is an SD card
+for name, split in (('status_card1', False), ('status_card2', True)):
+    scale = 4
+    im = Image.new('RGBA', (1008 * scale, 272 * scale))
     draw = ImageDraw.Draw(im)
-    draw.rounded_rectangle([36 * scale, 0, 972 * scale, height * scale - 1], 36 * scale, fill=look['CARD'])
-    for row in range(1, rows):
-        y = (8 + 64 * row) * scale
-        draw.rectangle([76 * scale, y - scale, 932 * scale, y + scale - 1], fill=look['DIVIDER'])
-    im.resize((1008, height), Image.LANCZOS).save(os.path.join(out, f'status_card{rows}.png'))
+    draw.rounded_rectangle([36 * scale, 0, 972 * scale, 272 * scale - 1], 36 * scale, fill=look['CARD'])
+    lines = [(76, 135, 932, 137), (503, 24, 505, 112)] + ([(503, 160, 505, 248)] if split else [])
+    for x1, y1, x2, y2 in lines:
+        draw.rectangle([x1 * scale, y1 * scale, x2 * scale - 1, y2 * scale - 1], fill=look['DIVIDER'])
+    im.resize((1008, 272), Image.LANCZOS).save(os.path.join(out, name + '.png'))
 
 images = os.path.join(sys.argv[1], 'gui', 'theme', 'portrait_hdpi', 'images')
 
@@ -49,6 +48,18 @@ def tint(source, target, color):
                 k = min(1.0, b / 202)     # 202: the blue channel of #0090CA
                 px[x, y] = tuple(int(c * k) for c in accent) + (a,)
     im.save(target)
+
+# the sort buttons of the file lists become cards, folders take the accent, files are grey
+def paint(source, target, color):
+    im = Image.open(os.path.join(images, source + '.png')).convert('RGBA')
+    flat = Image.new('RGBA', im.size, color)
+    flat.putalpha(im.getchannel('A'))
+    flat.save(os.path.join(out, target + '.png'))
+
+paint('tab_3', 'tab_3', look['CARD'])
+paint('file', 'file', look['MUTED'])
+for key, color in colors.items():
+    paint('folder', f'folder_{key}', color)
 
 frames = sorted(glob.glob(os.path.join(images, look['ANIMATION'] + '[0-9]*.png')))
 for key, color in colors.items():
