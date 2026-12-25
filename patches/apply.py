@@ -1379,3 +1379,77 @@ for name, en, ru in (
         ('fmx_unsaved', 'There are unsaved changes', 'Есть несохранённые изменения'), ('fmx_discard', 'Do not save', 'Не сохранять')):
     for lang, text in (('en', en), ('ru', ru)):
         edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="{name}">{text}</string>\n</resources>'))
+
+# 21. An icon on every button. Must stay last: it covers the buttons added above.
+import runpy, shutil
+icon_data = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons.py'))
+used_icons = set()
+
+def add_icons(s):
+    def one(m):
+        button = m.group(0)
+        label = re.search(r'<text>(?:\{@(\w+)=[^}]*\}|([^<{%]+))</text>', button)
+        image = 'main_button' in button
+        if not label or not image or '<icon ' in button:
+            return button
+        key = label.group(1) or label.group(2)
+        if 'button_quarter_width' in button:
+            return button   # narrow choice chips: offsets, pattern size, +/-
+        assert key in icon_data['KEYS'], f'button without an icon: {key}'
+        big = re.search(r'style="main_button"|resource="main_button"', button)
+        name = ('icb_' if big else 'ic_') + icon_data['KEYS'][key]
+        used_icons.add(name)
+        return button.replace(label.group(0), f'{label.group(0)}<icon resource="{name}"/>')
+    return re.sub(r'<button\b.*?</button>', one, s, flags=re.S)
+edit('gui/theme/common/portrait.xml', add_icons)
+assert used_icons, 'no buttons found'
+
+icon_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'theme')
+for name in sorted(used_icons):
+    shutil.copy(f'{icon_src}/{name}.png', f'{R}/gui/theme/portrait_hdpi/images/{name}.png')
+edit('gui/theme/portrait_hdpi/ui.xml', sub1('<image name="file" filename="file" retainaspect="1"/>',
+    '<image name="file" filename="file" retainaspect="1"/>\n' + ''.join(
+        f'\t\t<image name="{n}" filename="{n}" retainaspect="1"/>\n' for n in sorted(used_icons))))
+
+# the icon sits above the text on tall buttons, beside it on low ones
+edit('gui/objects.hpp', sub1('''	GUIImage* mButtonImg;
+	ImageResource* mButtonIcon;''', '''	void LayoutIcon();
+	GUIImage* mButtonImg;
+	ImageResource* mButtonIcon;'''))
+edit('gui/button.cpp', sub1('int GUIButton::Render(void)\n{', '''void GUIButton::LayoutIcon()
+{
+	if (!mButtonIcon || !mButtonIcon->GetResource() || !mButtonLabel || TextPlacement == TEXT_ONLY_RIGHT)
+		return;
+
+	const int gap = 16, margin = 48;
+	int tw = 0, th = 0;
+	mButtonLabel->GetCurrentBounds(tw, th);
+	int textX, textY, maxWidth;
+	if (mRenderH >= 240) {
+		maxWidth = mRenderW - 2 * margin;
+		mIconX = mRenderX + (mRenderW - mIconW) / 2;
+		mIconY = mRenderY + (mRenderH - (mIconH + gap + th)) / 2;
+		textX = mRenderX + mRenderW / 2;
+		textY = mIconY + mIconH + gap + th / 2;
+	} else {
+		maxWidth = mRenderW - 2 * margin - mIconW - gap;
+		if (tw > maxWidth)
+			tw = maxWidth;
+		mIconX = mRenderX + (mRenderW - (mIconW + gap + tw)) / 2;
+		mIconY = mRenderY + (mRenderH - mIconH) / 2;
+		textX = mIconX + mIconW + gap + tw / 2;
+		textY = mRenderY + mRenderH / 2;
+	}
+	mTextX = textX;
+	mTextY = textY;
+	mButtonLabel->scaleWidth = 1;
+	mButtonLabel->SetMaxWidth(maxWidth);
+	mButtonLabel->SetRenderPos(textX, textY);
+}
+
+int GUIButton::Render(void)
+{'''))
+edit('gui/button.cpp', sub1('''	if (mButtonIcon && mButtonIcon->GetResource())
+		gr_blit''', '''	LayoutIcon();
+	if (mButtonIcon && mButtonIcon->GetResource())
+		gr_blit'''))
