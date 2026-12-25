@@ -558,7 +558,9 @@ static void fm_search(const std::string& dir, const std::string& query, int dept
 		if (match) {
 			for (; shown < trail.size(); shown++)
 				FmTree_Add(shown, trail[shown].first, trail[shown].second, true);
-			FmTree_Add(trail.size(), n, full, isdir);
+			struct stat info;
+			unsigned long long size = !isdir && lstat(full.c_str(), &info) == 0 ? info.st_size : 0;
+			FmTree_Add(trail.size(), n, full, isdir, size);
 			found++;
 		}
 		if (isdir && depth < 12) {
@@ -670,6 +672,7 @@ int GUIAction::fm(std::string arg)
 			std::vector<std::pair<std::string, std::string>> trail;
 			FmTree_Clear();
 			fm_search(target, query, 0, found, trail, shown);
+			FmTree_Sort();
 			gui_print("Найдено: %i%s\n", found, found >= 200 ? " (показаны первые)" : "");
 			status = 0;
 		}
@@ -1280,6 +1283,7 @@ protected:
 	void move(int key);
 	void press(int key);
 	void buildKeys();
+	void scrollTo(int pos);
 	void drawText(int x, int y, const std::string& s, FontResource* font, const COLOR& c, int max_w);
 	FontResource* mFont;
 	FontResource* mKeyFont;
@@ -1420,9 +1424,12 @@ for lang, label in (('en', 'Enable root access for adb'), ('ru', 'Включит
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
         '</resources>', f'\t<string name="adb_root_chk">{label}</string>\n\t</resources>'))
 
-# 21. An icon on every button. Must stay last: it covers the buttons added above.
+# 21. An icon on every button and the look from theme.py. Must stay last: it covers the buttons added above.
 import runpy, shutil
-icon_data = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons.py'))
+here = os.path.dirname(os.path.abspath(__file__))
+icon_data = runpy.run_path(os.path.join(here, 'icons.py'))
+look = runpy.run_path(os.path.join(here, 'theme.py'))
+palettes = look['PALETTES']
 used_icons = set()
 
 def add_icons(s):
@@ -1436,22 +1443,221 @@ def add_icons(s):
         if 'button_quarter_width' in button:
             return button   # narrow choice chips: offsets, pattern size, +/-
         assert key in icon_data['KEYS'], f'button without an icon: {key}'
-        big = re.search(r'style="main_button"|resource="main_button"', button)
+        kind = re.search(r'(?:style|resource)="(main_button\w*)"', button).group(1)
+        big = kind == 'main_button'
         name = ('icb_' if big else 'ic_') + icon_data['KEYS'][key]
+        extra = f'<icon resource="{name}"/>'
+        if key in look['DANGEROUS']:
+            name += '_red'
+            button = re.sub(r'<image resource="main_button\w*"\s*/>', '', button)
+            extra = f'<icon resource="{name}"/><image resource="{kind}_danger"/>'
         used_icons.add(name)
-        return button.replace(label.group(0), f'{label.group(0)}<icon resource="{name}"/>')
+        return button.replace(label.group(0), label.group(0) + extra)
     return re.sub(r'<button\b.*?</button>', one, s, flags=re.S)
 edit('gui/theme/common/portrait.xml', add_icons)
 assert used_icons, 'no buttons found'
 
-icon_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'theme')
-for name in sorted(used_icons):
-    shutil.copy(f'{icon_src}/{name}.png', f'{R}/gui/theme/portrait_hdpi/images/{name}.png')
-edit('gui/theme/portrait_hdpi/ui.xml', sub1('<image name="file" filename="file" retainaspect="1"/>',
-    '<image name="file" filename="file" retainaspect="1"/>\n' + ''.join(
-        f'\t\t<image name="{n}" filename="{n}" retainaspect="1"/>\n' for n in sorted(used_icons))))
+# main menu: a card with the state of the phone, the buttons move down under it
+def main_page(s):
+    i = s.index('<page name="main2">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    for old, new in (('%row2a_y%', '552'), ('%row8_y%', '808'), ('%row13a_y%', '1064'), ('%row19_y%', '1320')):
+        assert page.count(f'y="{old}"') == 2, old
+        page = page.replace(f'y="{old}"', f'y="{new}"')
 
-# the icon sits above the text on tall buttons, beside it on low ones
+    def when(*pairs):
+        return '<conditions>' + ''.join(f'<condition var1="{v}" var2="{x}"/>' for v, x in pairs) + '</conditions>'
+
+    # rows of 64 pixels: the name at the left, the value at the right edge of the card
+    def row(n, name, value, cond=(), color='%text_color%'):
+        c = when(*cond) if cond else ''
+        y = 291 + 64 * n
+        return (f'<text color="#A7A59F">{c}<font resource="font_s"/><placement x="112" y="{y}"/><text>{name}</text></text>\n'
+                f'<text color="{color}">{c}<font resource="font_s"/><placement x="968" y="{y}" placement="1"/>'
+                f'<text>{value}</text></text>\n')
+
+    card = ''
+    for sd, rows in (('0', 3), ('1', 4)):
+        card += f'<image>{when(("tw_sd_home", sd))}<image resource="status_card{rows}"/><placement x="36" y="272"/></image>\n'
+    card += row(0, '{@st_battery=Battery}', '%tw_battery%')
+    card += row(1, '{@st_internal=Internal storage}', '%tw_int_free%')
+    card += row(2, '{@st_sd=SD card}', '%tw_sd_free%', [('tw_sd_home', 1)])
+    for n, sd in ((2, '0'), (3, '1')):
+        here_ = [('tw_sd_home', sd)]
+        card += row(n, '{@st_data=Data}', '{@st_locked=Encrypted}',
+                    here_ + [('tw_is_encrypted', 1), ('tw_is_decrypted', 0)], '%accent_color%')
+        card += row(n, '{@st_data=Data}', '{@st_open=Decrypted}', here_ + [('tw_is_decrypted', 1)])
+        card += row(n, '{@st_data=Data}', '{@st_plain=Not encrypted}', here_ + [('tw_is_encrypted', 0)])
+    page = page.replace('<template name="page"/>', '<template name="page"/>\n' + card, 1)
+    return s[:i] + page + s[j:]
+edit('gui/theme/common/portrait.xml', main_page)
+
+# Settings: choice of the accent colour
+def palette_pages(s):
+    i = s.index('<page name="settings">')
+    j = s.index('</page>', i)
+    button = ('<button style="main_button_half_height"><placement x="%indent%" y="%row21a_y%"/>'
+              '<text>{@palette_btn=Colours}</text><icon resource="ic_palette"/>'
+              '<action function="page">settings_palette</action></button>\n')
+    used_icons.add('ic_palette')
+    s = s[:j] + button + s[j:]
+    page = ('<page name="settings_palette">\n<template name="page"/>\n'
+            '<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{@palette_btn=Colours}</text></text>\n')
+    for n, key in enumerate(palettes):
+        x = '%indent%' if n % 2 == 0 else '%center_x%'
+        y = '%row2a_y%' if n < 2 else '%row8_y%'
+        icon = f'icb_palette_{key}_fixed'
+        page += (f'<button style="main_button"><placement x="{x}" y="{y}"/><text>{{@pal_{key}={palettes[key][2]}}}</text>'
+                 f'<icon resource="{icon}"/><actions><action function="set">tw_palette={key}</action>'
+                 '<action function="setpalette"/></actions></button>\n')
+    page += ''.join(f'<action><touch key="{k}"/><action function="page">{p}</action></action>\n'
+                    for k, p in (('back', 'settings'), ('home', 'main')))
+    return s.replace('<page name="settings">', page + '</page>\n\t\t<page name="settings">', 1)
+edit('gui/theme/common/portrait.xml', palette_pages)
+
+default = next(iter(palettes))
+theme_src = os.path.join(here, 'files', 'theme')
+images = f'{R}/gui/theme/portrait_hdpi/images'
+for f in os.listdir(theme_src):
+    # cards, tinted pictures, and only the icons that some button uses
+    stem = f[:-4]
+    if stem.startswith(('ic_', 'icb_')) and stem.rsplit('_', 1)[0] not in used_icons \
+            and not stem.endswith('_red') and not stem.startswith('icb_palette_'):
+        continue
+    if stem.startswith(('ic_', 'icb_')) and stem.endswith('_red') and stem not in used_icons:
+        continue
+    shutil.copy(f'{theme_src}/{f}', f'{images}/{f}')
+
+def resources(s):
+    for name in look['TINTED'] + [look['ANIMATION']]:
+        s, n = re.subn(rf'filename="{name}"', f'filename="{name}_{{pal}}"', s)
+        assert n, name
+    lines = ''
+    for name in sorted(used_icons):
+        filename = name if name.endswith('_red') else name + '_{pal}'
+        lines += f'\t\t<image name="{name}" filename="{filename}" retainaspect="1"/>\n'
+    for key in palettes:
+        lines += f'\t\t<image name="icb_palette_{key}_fixed" filename="icb_palette_{key}" retainaspect="1"/>\n'
+    for name in ('status_card3', 'status_card4', 'main_button_danger', 'main_button_half_height_danger',
+                 'main_button_half_height_full_width_danger'):
+        lines += f'\t\t<image name="{name}" filename="{name}"/>\n'
+    s = sub1('<image name="main_button" filename="main_button"/>',
+             '<image name="main_button" filename="main_button"/>\n' + lines)(s)
+    for name, value in (('background_color', look['BACKGROUND']), ('fileselector_linecolor', '#2A2D33'),
+                        ('accent_color', palettes[default][0]), ('highlight', palettes[default][0]),
+                        ('accent_color_semitransparent', palettes[default][0] + '30')):
+        s, n = re.subn(rf'<variable name="{name}" value="[^"]*"/>', f'<variable name="{name}" value="{value}"/>', s)
+        assert n == 1, name
+    return s.replace('#0090CA80', '#FFFFFF40')
+edit('gui/theme/portrait_hdpi/ui.xml', resources)
+
+for lang, col in (('ru', 1), ('en', 2)):
+    words = [('palette_btn', 'Цвета', 'Colours'), ('st_battery', 'Заряд', 'Battery'),
+             ('st_internal', 'Внутреннее хранилище', 'Internal storage'), ('st_sd', 'SD-карта', 'SD card'),
+             ('st_data', 'Data', 'Data'), ('st_locked', 'Зашифрована', 'Encrypted'),
+             ('st_open', 'Расшифрована', 'Decrypted'), ('st_plain', 'Не зашифрована', 'Not encrypted')]
+    words += [(f'pal_{k}', v[1], v[2]) for k, v in palettes.items()]
+    extra = ''.join(f'\t<string name="{w[0]}">{w[col]}</string>\n' for w in words)
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>', extra + '\t</resources>'))
+
+# the palette is applied while the theme loads: {pal} in picture names and the accent colours
+keys = ', '.join(f'"{k}"' for k in palettes)
+table = ''.join(f'\t\t{{ "{k}", "{v[0]}" }},\n' for k, v in palettes.items())
+edit('gui/pages.cpp', sub1('int PageSet::Load(LoadingContext& ctx, const std::string& filename)', '''struct Palette { const char* key; const char* accent; };
+static const Palette kPalettes[] = {
+''' + table + '''};
+static std::string loaded_palette;
+
+static const Palette& current_palette()
+{
+	std::string key = DataManager::GetStrValue("tw_palette");
+	for (const Palette& p : kPalettes)
+		if (key == p.key)
+			return p;
+	return kPalettes[0];
+}
+
+std::string gui_palette_key()
+{
+	return current_palette().key;
+}
+
+// the settings file is read after the theme: load the theme again if its colours are others
+void gui_palette_sync()
+{
+	if (!loaded_palette.empty() && loaded_palette != current_palette().key)
+		PageManager::RequestReload();
+}
+
+static void apply_palette()
+{
+	const Palette& p = current_palette();
+	loaded_palette = p.key;
+	DataManager::SetValue("accent_color", p.accent);
+	DataManager::SetValue("highlight", p.accent);
+	DataManager::SetValue("accent_color_semitransparent", std::string(p.accent) + "30");
+}
+
+int PageSet::Load(LoadingContext& ctx, const std::string& filename)'''))
+edit('gui/pages.cpp', sub1('''		LoadVariables(child);
+
+	LOGINFO("Loading mouse cursor...\\n");''', '''		LoadVariables(child);
+	if (isMain)
+		apply_palette();
+
+	LOGINFO("Loading mouse cursor...\\n");'''))
+edit('gui/resources.cpp', sub1('''	bool retain_aspect = (node->first_attribute("retainaspect") != NULL);
+	// the value does not matter, if retainaspect is present, we assume that we want to retain it
+	LoadImage(pZip, file, &temp_surface);''', '''	bool retain_aspect = (node->first_attribute("retainaspect") != NULL);
+	// the value does not matter, if retainaspect is present, we assume that we want to retain it
+	with_palette(file);
+	LoadImage(pZip, file, &temp_surface);'''))
+def animation(s):
+    a = 'AnimationResource::AnimationResource(xml_node<>* node, ZipArchiveHandle pZip)'
+    i = s.index(a)
+    j = s.index('for (;;)', i)
+    s = s[:j] + 'with_palette(file);\n\t' + s[j:]
+    return sub1('ImageResource::ImageResource(', '''std::string gui_palette_key();
+
+// "{pal}" in a picture name stands for the chosen palette
+static void with_palette(std::string& file)
+{
+	size_t at = file.find("{pal}");
+	if (at != std::string::npos)
+		file.replace(at, 5, gui_palette_key());
+}
+
+ImageResource::ImageResource(''')(s)
+edit('gui/resources.cpp', animation)
+
+edit('gui/objects.hpp', sub1('int adbsideload(std::string arg);', 'int adbsideload(std::string arg);\n\tint setpalette(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(reload);', 'ADD_ACTION(reload);\n\t\tADD_ACTION(setpalette);'))
+edit('gui/action.cpp', sub1('''		DataManager::ResetDefaults();
+		PartitionManager.Update_System_Details();''', '''		DataManager::ResetDefaults();
+		gui_palette_sync();
+		PartitionManager.Update_System_Details();'''))
+edit('gui/action.cpp', sub1('int GUIAction::reload(std::string arg __unused)', '''void gui_palette_sync();
+
+int GUIAction::setpalette(std::string arg __unused)
+{
+	DataManager::Flush();   // the reload reads the settings file again
+	PageManager::RequestReload();
+	return 0;
+}
+
+int GUIAction::reload(std::string arg __unused)'''))
+edit('gui/action.cpp', sub1('int GUIAction::restoredefaultsettings(', 'void gui_palette_sync();\n\nint GUIAction::restoredefaultsettings('))
+edit('data.cpp', sub1('int DataManager::SetValue(const string& varName, const string& value, const int persist /* = 0 */)',
+                      'void gui_palette_sync();\n\nint DataManager::SetValue(const string& varName, const string& value, const int persist /* = 0 */)'))
+edit('data.cpp', sub1('''	update_tz_environment_variables();
+	apply_adb_root();''', '''	update_tz_environment_variables();
+	apply_adb_root();
+	gui_palette_sync();'''))
+edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");',
+                      f'mPersist.SetValue("tw_adb_root", "1");\n\tmPersist.SetValue("tw_palette", "{default}");'))
+
+# the icon sits over the label on tall buttons, beside it on low ones
 edit('gui/objects.hpp', sub1('''	GUIImage* mButtonImg;
 	ImageResource* mButtonIcon;''', '''	void LayoutIcon();
 	GUIImage* mButtonImg;
@@ -1466,11 +1672,14 @@ edit('gui/button.cpp', sub1('int GUIButton::Render(void)\n{', '''void GUIButton:
 	mButtonLabel->GetCurrentBounds(tw, th);
 	int textX, textY, maxWidth;
 	if (mRenderH >= 240) {
-		maxWidth = mRenderW - 2 * margin;
-		mIconX = mRenderX + (mRenderW - mIconW) / 2;
-		mIconY = mRenderY + (mRenderH - (mIconH + gap + th)) / 2;
-		textX = mRenderX + mRenderW / 2;
-		textY = mIconY + mIconH + gap + th / 2;
+		// tall card: icon in the top left corner, the label under it at the left
+		maxWidth = mRenderW - 2 * 60;
+		if (tw > maxWidth)
+			tw = maxWidth;
+		mIconX = mRenderX + 60;
+		mIconY = mRenderY + 56;
+		textX = mIconX + tw / 2;
+		textY = mRenderY + mRenderH - 58 - th / 2;
 	} else {
 		maxWidth = mRenderW - 2 * margin - mIconW - gap;
 		if (tw > maxWidth)
@@ -1493,3 +1702,112 @@ edit('gui/button.cpp', sub1('''	if (mButtonIcon && mButtonIcon->GetResource())
 		gr_blit''', '''	LayoutIcon();
 	if (mButtonIcon && mButtonIcon->GetResource())
 		gr_blit'''))
+
+# 23. No Russian text in the code: every message goes through the language files. Must stay last.
+strings = runpy.run_path(os.path.join(here, 'strings.py'))['STRINGS']
+
+def look(key):
+    return f'gui_lookup("{key}", "{[s for s in strings if s[0] == key][0][1]}")'
+
+def translate(s):
+    for key, en, ru in strings:
+        if key.startswith('unit_'):
+            continue
+        call = look(key)
+        # a message printed as it is
+        s = re.sub(r'gui_print\("%s\\n"\)' % re.escape(ru), lambda m: f'gui_print("%s\\n", {call}.c_str())', s)
+        s = re.sub(r'gui_print_color\("(\w+)", "%s\\n"\)' % re.escape(ru),
+                   lambda m: f'gui_print_color("{m.group(1)}", "%s\\n", {call}.c_str())', s)
+        # a format with arguments
+        s = s.replace(f'"{ru}\\n",', f'({call} + "\\n").c_str(),')
+        if key == 'fmm_first_only':
+            s = s.replace(f'"{ru}" : ""', f'{call} : std::string()').replace(
+                'found >= 200 ? ' + call + ' : std::string())', '(found >= 200 ? ' + call + ' : std::string()).c_str())')
+        else:
+            s = s.replace(f'"{ru}"', call)
+    units = '{ "Б", "КБ", "МБ", "ГБ" }'
+    if units in s:
+        s = s.replace('const char* units[] = ' + units,
+                      'const std::string units[] = { ' + ', '.join(look(k) for k in ('unit_b', 'unit_kb', 'unit_mb', 'unit_gb')) + ' }')
+        s = s.replace('v, units[u]);', 'v, units[u].c_str());')
+    if 'gui_lookup(' in s and '"gui.hpp"' not in s and 'gui/gui.hpp' not in s:
+        first = s.index('#include')
+        s = s[:first] + '#include "gui/gui.hpp"\n' + s[first:]
+    return s
+
+translated = ['gui/action.cpp', 'gui/fmeditor.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
+for name in translated:
+    edit(name, translate)
+
+def editor_labels(s):
+    for a, b in (('const char* tools[6]', 'const std::string tools[6]'),
+                 ('struct { int code, part; const char* label; } bottom[5]', 'struct { int code, part; std::string label; } bottom[5]')):
+        s = sub1(a, b)(s)
+    return s
+edit('gui/fmeditor.cpp', editor_labels)
+
+for lang, col in (('en', 1), ('ru', 2)):
+    extra = ''.join(f'\t<string name="{s[0]}">{s[col].replace("&", "&amp;").replace("<", "&lt;")}</string>\n' for s in strings)
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>', extra + '\t</resources>'))
+
+# nothing in Russian may remain in the code, apart from the letters of the Russian keyboard
+for name in translated:
+    with open(f'{R}/{name}') as f:
+        for line in f:
+            code = line.split('//')[0]
+            assert not re.search('[а-яё]', code, re.I) or 'йцукен' in code or 'фывапр' in code.lower() or 'ЯЧСМ' in code, \
+                f'{name}: untranslated: {code.strip()}'
+
+# addonctl (a shell script) speaks the chosen language too
+edit('data.cpp', sub1('''	if (varName == "tw_adb_root")
+		apply_adb_root();''', '''	if (varName == "tw_adb_root")
+		apply_adb_root();
+	if (varName == "tw_language")
+		property_set("twrp.language", value.c_str());'''))
+edit('data.cpp', sub1('''	apply_adb_root();
+	gui_palette_sync();''', '''	apply_adb_root();
+	property_set("twrp.language", GetStrValue("tw_language").c_str());
+	gui_palette_sync();'''))
+
+# free space of the internal storage and of the SD card for the card on the main page
+edit('partitions.hpp', sub1('void Update_System_Details(', 'void Update_Home_Info();\n\tvoid Update_System_Details('))
+def home_info(s):
+    s = sub1('void TWPartitionManager::Update_System_Details(void) {', '''void TWPartitionManager::Update_Home_Info() {
+	auto free_space = [this](const string& path) -> string {
+		TWPartition* part = Find_Partition_By_Path(path);
+		struct statfs st;
+		if (part == NULL || !part->Mount(false) || statfs(path.c_str(), &st) != 0)
+			return "";
+		char number[32];
+		snprintf(number, sizeof(number), "%.1f ", (double)st.f_bavail * st.f_bsize / (1024.0 * 1024 * 1024));
+		string format = gui_lookup("home_free", "%s free");
+		size_t at = format.find("%s");
+		if (at != string::npos)
+			format.replace(at, 2, number + gui_lookup("unit_gb", "GB"));
+		return format;
+	};
+	// a locked /data says nothing about the space in it
+	const bool locked = DataManager::GetIntValue("tw_is_encrypted") != 0 && DataManager::GetIntValue("tw_is_decrypted") == 0;
+	const string internal = locked ? "" : free_space("/data");
+	const string card = free_space("/external_sd");
+	DataManager::SetValue("tw_int_free", internal.empty() ? "-" : internal);
+	DataManager::SetValue("tw_sd_free", card);
+	DataManager::SetValue("tw_sd_home", card.empty() ? 0 : 1);
+}
+
+void TWPartitionManager::Update_System_Details(void) {''')(s)
+    s = sub1('''	if (!Write_Fstab())
+		LOGERR("Error creating fstab\\n");
+	return;''', '''	Update_Home_Info();
+	if (!Write_Fstab())
+		LOGERR("Error creating fstab\\n");
+	return;''')(s)
+    # a card put in or taken out while TWRP runs
+    start = s.index('void TWPartitionManager::Handle_Uevent(')
+    end = s.index('Found no matching fstab entry', start)
+    body = s[start:end]
+    assert body.count('return;') == 2
+    return s[:start] + body.replace('return;', 'Update_Home_Info();\n\t\t\t\t\treturn;') + s[end:]
+edit('partitionmanager.cpp', home_info)
+edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");',
+                      'mPersist.SetValue("tw_adb_root", "1");\n\tmData.SetValue("tw_sd_home", "0");'))

@@ -23,7 +23,7 @@ int gui_changePage(std::string newPage);
 
 namespace {
 
-struct Node { int depth; std::string name, path; bool dir, open; };
+struct Node { int depth; std::string name, path; bool dir, open; unsigned long long size; };
 
 std::vector<Node> tree;
 std::vector<std::string> lines;
@@ -89,9 +89,56 @@ void FmTree_Clear()
 	generation++;
 }
 
-void FmTree_Add(int depth, const std::string& name, const std::string& path, bool dir)
+void FmTree_Add(int depth, const std::string& name, const std::string& path, bool dir,
+		unsigned long long size)
 {
-	tree.push_back({depth, name, path, dir, true});
+	tree.push_back({depth, name, path, dir, true, size});
+}
+
+// sorts the children of one folder; each child moves together with its own subtree
+static std::vector<Node> sorted(const std::vector<Node>& in)
+{
+	std::vector<std::vector<Node>> groups;
+	for (const Node& n : in) {
+		if (groups.empty() || n.depth <= in.front().depth)
+			groups.push_back({});
+		groups.back().push_back(n);
+	}
+	std::stable_sort(groups.begin(), groups.end(), [](const std::vector<Node>& a, const std::vector<Node>& b) {
+		const Node &x = a.front(), &y = b.front();
+		if (x.dir != y.dir)
+			return x.dir;
+		if (!x.dir && x.size != y.size)
+			return x.size > y.size;
+		return x.name < y.name;
+	});
+	std::vector<Node> out;
+	for (const std::vector<Node>& g : groups) {
+		out.push_back(g.front());
+		std::vector<Node> rest = sorted(std::vector<Node>(g.begin() + 1, g.end()));
+		out.insert(out.end(), rest.begin(), rest.end());
+	}
+	return out;
+}
+
+void FmTree_Sort()
+{
+	tree = sorted(tree);
+	generation++;
+}
+
+static std::string size_text(unsigned long long bytes)
+{
+	const char* units[] = { "Б", "КБ", "МБ", "ГБ" };
+	double v = bytes;
+	int u = 0;
+	while (v >= 1024 && u < 3) {
+		v /= 1024;
+		u++;
+	}
+	char buf[32];
+	snprintf(buf, sizeof(buf), u && v < 10 ? "%.1f %s" : "%.0f %s", v, units[u]);
+	return buf;
 }
 
 bool FmText_Load(const std::string& path)
@@ -280,6 +327,8 @@ void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 	if (n.dir)
 		text += n.open ? "- " : "+ ";
 	text += n.name;
+	if (!n.dir)
+		text += "   (" + size_text(n.size) + ")";
 	RenderStdItem(yPos, selected, n.dir ? mFolderIcon : mFileIcon, text.c_str());
 }
 

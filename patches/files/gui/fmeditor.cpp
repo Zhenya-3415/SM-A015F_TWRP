@@ -30,7 +30,8 @@ struct Snapshot { std::vector<std::string> lines; size_t line, pos; };
 struct State {
 	int generation = -1;
 	size_t line = 0, pos = 0;          // cursor: pos is a byte offset on a character boundary
-	size_t top = 0;                    // first visible row
+	int scroll = 0;                    // pixels scrolled from the first row
+	float speed = 0;                   // inertia, pixels per frame
 	std::vector<Snapshot> undo;
 	int last_edit = EDIT_NONE;
 	int lang = 0;                      // 0 EN, 1 RU
@@ -153,11 +154,12 @@ size_t GUIFmEditor::cursorRow() const
 
 void GUIFmEditor::showCursor()
 {
-	size_t row = cursorRow(), page = pageRows();
-	if (row < st.top)
-		st.top = row;
-	else if (row >= st.top + page)
-		st.top = row - page + 1;
+	int y = cursorRow() * mLineH, area = keysTop() - textTop();
+	st.speed = 0;
+	if (y < st.scroll)
+		st.scroll = y;
+	else if (y + mLineH > st.scroll + area)
+		st.scroll = y + mLineH - area;
 }
 
 // new file: start at the top; also keeps the cursor inside the text
@@ -165,7 +167,9 @@ void GUIFmEditor::sync()
 {
 	if (st.generation != FmText_Generation()) {
 		st.generation = FmText_Generation();
-		st.line = st.pos = st.top = 0;
+		st.line = st.pos = 0;
+		st.scroll = 0;
+		st.speed = 0;
 		st.undo.clear();
 		st.last_edit = EDIT_NONE;
 		mRedraw = true;
@@ -367,6 +371,13 @@ void GUIFmEditor::press(int key)
 	mRedraw = true;
 }
 
+void GUIFmEditor::scrollTo(int pos)
+{
+	int max = std::max(0, (int)mRows.size() * mLineH - (keysTop() - textTop()));
+	st.scroll = std::max(0, std::min(pos, max));
+	mRedraw = true;
+}
+
 void GUIFmEditor::drawText(int x, int y, const std::string& s, FontResource* font, const COLOR& c, int max_w)
 {
 	if (!font || !font->GetResource() || s.empty())
@@ -388,9 +399,12 @@ int GUIFmEditor::Render(void)
 	if (FmText_Ready()) {
 		std::vector<std::string>& lines = FmText_Lines();
 		size_t cursor = cursorRow();
-		for (size_t i = 0; i < pageRows() && st.top + i < mRows.size(); i++) {
-			const EdRow& r = mRows[st.top + i];
-			int y = textTop() + i * mLineH;
+		gr_clip(mRenderX, textTop(), mRenderW, keysTop() - textTop());
+		for (size_t i = st.scroll / mLineH; i < mRows.size(); i++) {
+			const EdRow& r = mRows[i];
+			int y = textTop() + (int)i * mLineH - st.scroll;
+			if (y >= keysTop())
+				break;
 			if (r.from == 0) {
 				std::string number = std::to_string(r.line + 1);
 				drawText(mRenderX + (GUTTER - (int)number.size()) * mCharW, y, number, mFont, mAccentColor, GUTTER * mCharW);
@@ -402,11 +416,12 @@ int GUIFmEditor::Render(void)
 				else
 					shown += lines[r.line].substr(p, next_char(lines[r.line], p) - p);
 			drawText(left, y, shown, mFont, mTextColor, mRenderX + mRenderW - left);
-			if (st.top + i == cursor) {
+			if (i == cursor) {
 				gr_color(mAccentColor.red, mAccentColor.green, mAccentColor.blue, 255);
 				gr_fill(left + width_of(lines[r.line], r.from, st.pos) * mCharW, y, 4, mLineH);
 			}
 		}
+		gr_noclip();
 	}
 
 	for (size_t i = 0; i < mKeys.size(); i++) {
@@ -440,6 +455,14 @@ int GUIFmEditor::Update(void)
 		return 0;
 	if (st.generation != FmText_Generation())
 		mRedraw = true;
+	// inertia starts when the finger is lifted
+	if (st.speed != 0 && !mDragging && FmText_Ready()) {
+		int before = st.scroll;
+		scrollTo(st.scroll + (int)st.speed);
+		st.speed *= 0.92f;
+		if (st.scroll == before || (st.speed < 2 && st.speed > -2))
+			st.speed = 0;
+	}
 	return mRedraw ? 2 : 0;
 }
 
@@ -449,6 +472,7 @@ int GUIFmEditor::NotifyTouch(TOUCH_STATE state, int x, int y)
 		mPressed = -1;
 		mDragging = false;
 		mDragY = y;
+		st.speed = 0;
 		for (size_t i = 0; i < mKeys.size(); i++) {
 			const EdKey& k = mKeys[i];
 			if (x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h) {
@@ -458,6 +482,8 @@ int GUIFmEditor::NotifyTouch(TOUCH_STATE state, int x, int y)
 			}
 		}
 	} else if (state == TOUCH_HOLD || state == TOUCH_REPEAT) {
+		// a finger resting after a drag does not fling
+		st.speed = 0;
 		// holding repeats erasing and the arrows
 		if (mPressed >= 0 && mPressed < (int)mKeys.size()) {
 			int code = mKeys[mPressed].code;
@@ -466,23 +492,25 @@ int GUIFmEditor::NotifyTouch(TOUCH_STATE state, int x, int y)
 		}
 	} else if (state == TOUCH_DRAG) {
 		if (mPressed < 0 && FmText_Ready()) {
-			int step = (mDragY - y) / mLineH;
-			if (step != 0) {
-				long top = (long)st.top + step;
-				long max = mRows.size() > pageRows() ? mRows.size() - pageRows() : 0;
-				st.top = std::max(0L, std::min(top, max));
-				mDragY -= step * mLineH;
+			int step = mDragY - y;
+			// a few pixels of jitter are still a tap
+			if (mDragging || step > 12 || step < -12) {
+				scrollTo(st.scroll + step);
+				st.speed = 0.6f * step + 0.4f * st.speed;
+				mDragY = y;
 				mDragging = true;
-				mRedraw = true;
 			}
 		}
 	} else if (state == TOUCH_RELEASE) {
 		if (mPressed < 0 && !mDragging && FmText_Ready() && y >= textTop() && y < keysTop()) {
 			sync();
 			int col = (x - mRenderX - (GUTTER + 1) * mCharW + mCharW / 2) / mCharW;
-			placeCursor(st.top + (y - textTop()) / mLineH, col);
+			placeCursor((y - textTop() + st.scroll) / mLineH, col);
 		}
+		if (!mDragging)
+			st.speed = 0;
 		mPressed = -1;
+		mDragging = false;
 		mRedraw = true;
 	}
 	return 0;
