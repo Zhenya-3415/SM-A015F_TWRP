@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local changes to bootable/recovery: version string, reboot menu, Russian strings, no ADB sideload."""
+"""Local changes to bootable/recovery: version string, reboot menu, Russian strings and more."""
 import re, sys
 from xml.sax.saxutils import escape
 R = sys.argv[1]
@@ -79,7 +79,8 @@ for f in glob.glob(f'{R}/gui/theme/**/languages/*.xml', recursive=True):
         removed += 1
 assert removed, 'no extra languages found'
 
-# 5. ADB Sideload is removed; an empty "Addons" button takes its place
+# 5. "Addons" takes the second place on the Advanced page; ADB Sideload becomes
+# a wide button under the four, and the list below moves down
 def cut(s, start, end, repl=''):
     assert s.count(start) == 1, f'marker not unique: {start!r}'
     i = s.index(start)
@@ -93,31 +94,18 @@ def theme(s):
     button = ('<button style="main_button">\n'
               '\t\t\t\t<placement x="%center_x%" y="%row2a_y%"/>\n'
               '\t\t\t\t<text>{@addons_btn=Addons}</text>\n'
+              '\t\t\t</button>\n'
+              '\t\t\t<button style="main_button_half_height_full_width">\n'
+              '\t\t\t\t<condition var1="tw_has_data_media" var2="1"/>\n'
+              '\t\t\t\t<placement x="%indent%" y="%row13a_y%"/>\n'
+              '\t\t\t\t<text>{@adb_sideload_btn=ADB Sideload}</text>\n'
+              '\t\t\t\t<action function="page">sideload</action>\n'
               '\t\t\t</button>')
     s = s[:i] + button + s[j:]
-    return cut(s, '<page name="sideload">', '<page name="fixcontexts">')
+    old = '<placement x="%indent%" y="%row13a_y%" w="%content_width%" h="%listbox_advanced_height%"/>'
+    assert s.count(old) == 1
+    return s.replace(old, '<placement x="%indent%" y="%row17_y%" w="%content_width%" h="476"/>')
 edit('gui/theme/common/portrait.xml', theme)
-
-def action(s):
-    s = cut(s, 'int GUIAction::adbsideload(', 'int GUIAction::openrecoveryscript(')
-    s, n = re.subn(r'^.*(ADD_ACTION\(adbsideload|pid_t sideload_child_pid|"fuse_sideload\.h"|adb_install\.h).*\n', '', s, flags=re.M)
-    assert n >= 5, n
-    return s
-edit('gui/action.cpp', action)
-edit('gui/objects.hpp', lambda s: re.sub(r'^.*int adbsideload(cancel)?\(std::string arg\);\n', '', s, flags=re.M))
-
-def ors(s):
-    s = cut(s, '} else if (strcmp(command, "sideload") == 0) {', '} else if (strcmp(command, "fixperms")')
-    s = cut(s, '\tif (sideload)\n', '\treturn ret_val;')
-    s = s.replace(', sideload = 0;', ';')
-    return re.sub(r'^.*("fuse_sideload\.h"|adb_install\.h").*\n', '', s, flags=re.M)
-edit('openrecoveryscript.cpp', ors)
-edit('orscmd/orscmd.cpp', lambda s: re.sub(r'^.*printf\("  sideload\\n"\);\n', '', s, flags=re.M))
-
-# minadbd (the sideload daemon) is neither built nor packed
-edit('twrpinstall/Android.bp', lambda s: re.sub(r'^\s*"adb_install\.cpp",\n', '', s, flags=re.M))
-edit('Android.mk', lambda s: re.sub(r'^\s*minadbd \\\n', '', s.replace(' libminadbd_services', ''), flags=re.M))
-edit('prebuilt/Android.mk', lambda s: re.sub(r'^.*(/system/bin/minadbd|/libminadbd\.so)\n', '', s, flags=re.M))
 
 for lang, label in (('en', 'Addons'), ('ru', 'Аддоны')):
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
@@ -1379,6 +1367,58 @@ for name, en, ru in (
         ('fmx_unsaved', 'There are unsaved changes', 'Есть несохранённые изменения'), ('fmx_discard', 'Do not save', 'Не сохранять')):
     for lang, text in (('en', en), ('ru', ru)):
         edit(f'gui/theme/common/languages/{lang}.xml', sub1('</resources>', f'\t<string name="{name}">{text}</string>\n</resources>'))
+
+# 22. Settings: a switch for root in adb. Recovery's adbd drops to the shell user
+# when service.adb.root is 0, so the switch sets it and restarts adbd.
+def adb_root(s):
+    s = sub1('int DataManager::SetValue(const string& varName, const string& value, const int persist /* = 0 */)',
+             '''static void apply_adb_root(void)
+{
+	const bool root = DataManager::GetIntValue("tw_adb_root") != 0;
+	char current[PROPERTY_VALUE_MAX];
+	property_get("service.adb.root", current, "1");
+	// init.rc reads this to undo "adb root" typed on the computer
+	property_set("twrp.adb.unroot", root ? "0" : "1");
+	if ((strcmp(current, "0") != 0) == root)
+		return;
+	property_set("service.adb.root", root ? "1" : "0");
+	if (!root)
+		property_set("ctl.restart", "adbd");
+}
+
+int DataManager::SetValue(const string& varName, const string& value, const int persist /* = 0 */)''')(s)
+    s = sub1('''	if (varName == "tw_storage_path") {
+		SetBackupFolder();
+	}''', '''	if (varName == "tw_storage_path") {
+		SetBackupFolder();
+	}
+	if (varName == "tw_adb_root")
+		apply_adb_root();''')(s)
+    s = sub1('''	PartitionManager.Mount_All_Storage();
+	update_tz_environment_variables();''', '''	PartitionManager.Mount_All_Storage();
+	update_tz_environment_variables();
+	apply_adb_root();''')(s)
+    # next to the screen settings, outside the MTP #ifdef
+    return sub1('mPersist.SetValue("tw_military_time", "0");',
+                'mPersist.SetValue("tw_military_time", "0");\n\tmPersist.SetValue("tw_adb_root", "1");')(s)
+edit('data.cpp', adb_root)
+edit('etc/init.rc', sub1('''on property:service.adb.root=1
+    restart adbd
+''', '''on property:service.adb.root=1
+    restart adbd
+
+# root for adb is switched off in TWRP settings
+on property:service.adb.root=1 && property:twrp.adb.unroot=1
+    setprop service.adb.root 0
+    restart adbd
+'''))
+edit('gui/theme/common/portrait.xml', sub1(
+    '<listitem name="{@zip_sig_chk=Zip signature verification}">\n\t\t\t\t\t<data variable="tw_signed_zip_verify"/>',
+    '<listitem name="{@adb_root_chk=Enable root access for adb}">\n\t\t\t\t\t<data variable="tw_adb_root"/>\n\t\t\t\t</listitem>\n'
+    '\t\t\t\t<listitem name="{@zip_sig_chk=Zip signature verification}">\n\t\t\t\t\t<data variable="tw_signed_zip_verify"/>'))
+for lang, label in (('en', 'Enable root access for adb'), ('ru', 'Включить root-доступ для adb')):
+    edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
+        '</resources>', f'\t<string name="adb_root_chk">{label}</string>\n\t</resources>'))
 
 # 21. An icon on every button. Must stay last: it covers the buttons added above.
 import runpy, shutil

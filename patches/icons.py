@@ -78,12 +78,14 @@ ICONS = {
     'wipe_enc': 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M9.500 13.500l5 5M14.500 13.500l-5 5',
     'zip_add': BOX + 'M19 17v6M16 20h6',
     'zip_clear': BOX + 'M16 20h6',
+    'sideload': 'M4 4h16v12H4zM2 20h20M12 7v6M9 10l3 3 3-3',
 }
 
 # button label (the string id, or the literal text) -> icon
 KEYS = {
     'EXT4': 'fs', 'F2FS': 'fs', 'FAT32': 'fs', 'exFAT': 'fs',
     'addon_card': 'card', 'addon_install': 'install', 'addon_internal': 'internal',
+    'adb_sideload_btn': 'sideload',
     'addon_rollback': 'rollback', 'addons_btn': 'addons', 'advanced_btn': 'advanced',
     'advanced_wipe_btn': 'broom', 'append_date_btn': 'calendar', 'back_btn': 'back',
     'backup_btn': 'backup', 'boot_slot_a': 'slot_a', 'boot_slot_b': 'slot_b', 'cancel_btn': 'cancel',
