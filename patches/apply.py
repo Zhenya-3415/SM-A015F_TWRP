@@ -1440,6 +1440,168 @@ for lang, label in (('en', 'Enable root access for adb'), ('ru', 'Включит
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
         '</resources>', f'\t<string name="adb_root_chk">{label}</string>\n\t</resources>'))
 
+# 20. Recovery lock, notifications and the torch
+import shutil
+for name in ('twlock.cpp', 'twlock.hpp'):
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "twlock.cpp",'))
+edit('gui/objects.hpp', sub1('class GUIListBox : public GUIScrollList', """class GUILock : public GUIObject, public RenderObject, public ActionObject
+{
+public:
+	GUILock(xml_node<>* node);
+	virtual int Render(void);
+	virtual int Update(void);
+	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
+	virtual void SetPageFocus(int inFocus);
+protected:
+	struct LockKey { int x, y, w, h, code; std::string label; };
+	int Kind() const;
+	std::string State() const;
+	void Submit();
+	void Press(const LockKey key);
+	void Button(int x, int y, int w, int h, int code, const std::string& label);
+	void BuildKeys();
+	void Dot(int i, int& x, int& y) const;
+	void Trace(int x, int y);
+	void Text(int cx, int y, const std::string& s, FontResource* font, const COLOR& c, int max_w);
+	int Notes(int y, size_t most);
+	FontResource* mFont;
+	FontResource* mBigFont;
+	COLOR mTextColor, mBackColor, mKeyColor, mAccentColor;
+	std::vector<LockKey> mKeys;
+	std::string mEntry, mFirst, mMessage, mShown;
+	int mMode, mStep, mType, mNewType, mLang, mShift, mPressed, mTouchX, mTouchY, mStartY;
+	bool mSymbols, mRedraw, mDrawing;
+};
+
+class GUIListBox : public GUIScrollList"""))
+edit('gui/pages.cpp', sub1('else if (type == "listbox")', """else if (type == "lockscreen")
+		{
+			GUILock* element = new GUILock(child);
+			mObjects.push_back(element);
+			mRenders.push_back(element);
+			mActions.push_back(element);
+		}
+		else if (type == "listbox")"""))
+# something drawn by the page under an overlay must not come out on top of it
+edit('gui/pages.cpp', sub1("""	ret = (mCurrentPage ? mCurrentPage->Update() : -1);
+	if (ret < 0 || ret > 1)
+		return ret;
+""", """	ret = (mCurrentPage ? mCurrentPage->Update() : -1);
+	if (ret < 0 || ret > 1)
+		return ret;
+	if (ret == 1 && !mOverlays.empty())
+		return 2;
+"""))
+
+def lock_blank(s):
+    assert s.count('PageManager::ChangeOverlay("lock");') == 2
+    s = s.replace('PageManager::ChangeOverlay("lock");', 'Lock_ScreenOff();')
+    s = sub1("""	} else {
+		resetTimerAndUnblank();
+	}""", """	} else {
+		resetTimerAndUnblank();
+		Lock_ScreenOn();
+	}""")(s)
+    return sub1('#include "blanktimer.hpp"', '#include "blanktimer.hpp"\n#include "twlock.hpp"')(s)
+edit('gui/blanktimer.cpp', lock_blank)
+
+def lock_gui(s):
+    s = sub1('InputHandler input_handler;', """InputHandler input_handler;
+
+// a finger pulled down from the status bar opens the notifications
+static bool shade_pull = false;""")(s)
+    s = sub1("""	LOGEVENT("TOUCH_START: %d,%d\\n", x, y);
+""", """	LOGEVENT("TOUCH_START: %d,%d\\n", x, y);
+	shade_pull = y < 70 && !Lock_Active();
+""")(s)
+    s = sub1("""			if (state == AS_IN_ACTION_AREA)
+			{
+				LOGEVENT("TOUCH_DRAG: %d,%d\\n", x, y);""", """			if (shade_pull && y > 400)
+			{
+				shade_pull = false;
+				state = AS_NO_ACTION;
+				gui_changeOverlay("shade");
+			}
+			if (state == AS_IN_ACTION_AREA)
+			{
+				LOGEVENT("TOUCH_DRAG: %d,%d\\n", x, y);""")(s)
+    # two presses of power in a row switch the torch
+    s = sub1("""void InputHandler::process_EV_KEY(input_event& ev)\n{\n""", """void InputHandler::process_EV_KEY(input_event& ev)\n{\n	if (ev.code == KEY_POWER && ev.value == 1) {
+		static double last = 0;
+		timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		double seconds = now.tv_sec + now.tv_nsec / 1e9;
+		if (seconds - last < 0.5) {
+			Torch_Toggle();
+			last = 0;
+		} else {
+			last = seconds;
+		}
+	}
+
+""")(s)
+    s = sub1("""	gGuiRunning = 1;
+""", """	gGuiRunning = 1;
+
+	static bool asked = false;
+	if (!asked) {
+		asked = true;
+		PartitionManager.Mount_By_Path("/cache", false);
+		Lock_Start();
+	}
+""")(s)
+    return sub1('#include "blanktimer.hpp"', '#include "blanktimer.hpp"\n#include "twlock.hpp"')(s)
+edit('gui/gui.cpp', lock_gui)
+
+def lock_notes(s):
+    s = sub1("""	DataManager::SetValue("tw_operation_state", 1);
+	DataManager::SetValue(TW_ACTION_BUSY, 0);""", """	DataManager::SetValue("tw_operation_state", 1);
+	DataManager::SetValue(TW_ACTION_BUSY, 0);
+	Note_Operation(DataManager::GetStrValue("tw_operation"), operation_status != 0);""")(s)
+    return '#include "twlock.hpp"\n' + s
+edit('gui/action.cpp', lock_notes)
+
+# a reloaded theme has no overlays, and a theme of the user may lack the lock page: put it back
+edit('gui/pages.hpp', sub1('static int ChangeOverlay(std::string name);',
+                           'static int ChangeOverlay(std::string name);\n\tstatic void KeepLock();'))
+edit('gui/pages.hpp', sub1('Page* FindPage(std::string name);',
+                           'Page* FindPage(std::string name);\n\tbool OnTop(Page* page) { return !mOverlays.empty() && mOverlays.back() == page; }'))
+edit('gui/pages.cpp', lambda s: '#include "twlock.hpp"\n' + sub1('int PageManager::ChangeOverlay(std::string name)', """void PageManager::KeepLock()
+{
+	if (!Lock_Active() || !mCurrentSet)
+		return;
+	if (mCurrentSet->FindPage("locked") == NULL)
+		ReloadPackage("TWRP", TWRES "ui.xml");
+	Page* page = mCurrentSet ? mCurrentSet->FindPage("locked") : NULL;
+	if (page && !mCurrentSet->OnTop(page))
+		ChangeOverlay("locked");
+}
+
+int PageManager::ChangeOverlay(std::string name)""")(s))
+edit('gui/gui.cpp', sub1('		blankTimer.checkForTimeout();\n', '		blankTimer.checkForTimeout();\n		PageManager::KeepLock();\n'))
+
+def lock_pages(s):
+    widget = lambda mode, h: (f'<lockscreen><placement x="0" y="0" w="1080" h="{h}"/><data mode="{mode}"/>'
+                              '<font resource="font_m"/><bigfont resource="font_l"/>'
+                              '<color text="%text_color%" background="%background_color%" key="#191B1F" accent="%accent_color%"/></lockscreen>\n')
+    power = '<action><touch key="power"/><action function="togglebacklight"/></action>\n'
+    keys = ''.join(f'<action><touch key="{k}"/><action function="page">{p}</action></action>\n'
+                   for k, p in (('back', 'settings'), ('home', 'main')))
+    pages = ('<page name="locked">\n' + widget('locked', 1920) + power + '</page>\n'
+             '<page name="shade">\n' + widget('shade', 1920) + power
+             + '<action><touch key="back"/><action function="overlay"/></action>\n</page>\n'
+             '<page name="lock_setup">\n<template name="page"/>\n' + widget('setup', 1794).replace('y="0"', 'y="0"', 1)
+             + keys + '</page>\n')
+    i = s.index('<page name="settings">')
+    j = s.index('</page>', i)
+    button = ('<button style="main_button_half_height"><placement x="%indent%" y="%row18a_y%"/>'
+              '<text>{@lock_btn=Screen lock}</text><icon resource="ic_lock"/>'
+              '<action function="page">lock_setup</action></button>\n')
+    used_icons.add('ic_lock')
+    s = s[:j] + button + s[j:]
+    return s.replace('<page name="settings">', pages + '\t\t<page name="settings">', 1)
+
 # 21. An icon on every button and the look from theme.py. Must stay last: it covers the buttons added above.
 import runpy, shutil
 here = os.path.dirname(os.path.abspath(__file__))
@@ -1533,6 +1695,7 @@ def palette_pages(s):
                     for k, p in (('back', 'settings'), ('home', 'main')))
     return s.replace('<page name="settings">', page + '</page>\n\t\t<page name="settings">', 1)
 edit('gui/theme/common/portrait.xml', palette_pages)
+edit('gui/theme/common/portrait.xml', lock_pages)
 
 default = next(iter(palettes))
 theme_src = os.path.join(here, 'files', 'theme')
@@ -1638,6 +1801,7 @@ for lang, col in (('ru', 1), ('en', 2)):
     words = [('palette_btn', 'Цвета', 'Colours'), ('st_battery', 'Уровень батареи', 'Battery level'),
              ('st_internal', 'Внутреннее хранилище', 'Internal storage'), ('st_sd', 'SD-карта', 'SD card'),
              ('st_no_card', 'Не вставлена', 'Not inserted'),
+             ('lock_btn', 'Блокировка', 'Screen lock'),
              ('reload_note1', 'Заново загружает оформление TWRP.', 'Loads the look of TWRP again.'),
              ('reload_note2', 'Своя тема TWRP/theme/ui.zip, если есть,', 'Your own theme TWRP/theme/ui.zip if it'),
              ('reload_note3', 'загрузится вместо встроенной.', 'exists, otherwise the built-in one.'),
@@ -1895,7 +2059,7 @@ def translate(s):
         s = s[:first] + '#include "gui/gui.hpp"\n' + s[first:]
     return s
 
-translated = ['gui/action.cpp', 'gui/fmeditor.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
+translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmeditor.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
     edit(name, translate)
 
@@ -1905,6 +2069,7 @@ def editor_labels(s):
         s = sub1(a, b)(s)
     return s
 edit('gui/fmeditor.cpp', editor_labels)
+edit('gui/twlock.cpp', sub1('const char* labels[12]', 'const std::string labels[12]'))
 
 for lang, col in (('en', 1), ('ru', 2)):
     extra = ''.join(f'\t<string name="{s[0]}">{s[col].replace("&", "&amp;").replace("<", "&lt;")}</string>\n' for s in strings)
