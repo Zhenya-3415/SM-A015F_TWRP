@@ -484,7 +484,9 @@ def reload_confirm(s):
     a = '<action function="reload"/>\n\t\t\t\t</listitem>'
     assert s.count(a) == 1
     s = s.replace(a, '<action function="page">reload_confirm</action>\n\t\t\t\t</listitem>')
-    page = ('<page name="reload_confirm">\n' + head('{@reload_theme_btn=Reload Theme}')
+    notes = ''.join(f'<text style="text_m"><placement x="%indent%" y="%row{r}_y%"/><text>{{@reload_note{n}}}</text></text>\n'
+                    for n, r in ((1, 5), (2, 7), (3, 8), (4, 10)))
+    page = ('<page name="reload_confirm">\n' + head('{@reload_theme_btn=Reload Theme}') + notes
             + '<slider><text>{@swipe_to_confirm=Swipe to Confirm}</text><action function="reload"/></slider>\n'
             + nav('advanced') + '</page>\n')
     return s.replace('<page name="fixcontexts">', page + '<page name="fixcontexts">', 1)
@@ -673,6 +675,11 @@ int GUIAction::fm(std::string arg)
 			FmTree_Clear();
 			fm_search(target, query, 0, found, trail, shown);
 			FmTree_Sort();
+			int dirs = 0, files = 0;
+			FmTree_Count(dirs, files);
+			DataManager::SetValue("tw_fm_root", target);
+			DataManager::SetValue("tw_fm_dirs", dirs);
+			DataManager::SetValue("tw_fm_files", files);
 			gui_print("Найдено: %i%s\n", found, found >= 200 ? " (показаны первые)" : "");
 			status = 0;
 		}
@@ -1255,6 +1262,7 @@ protected:
 	ImageResource* mFolderIcon;
 	ImageResource* mFileIcon;
 	int mGeneration, mRevision;
+	COLOR mDirColor, mLineColor;
 };
 
 class GUIFmEditor : public GUIObject, public RenderObject, public ActionObject
@@ -1350,7 +1358,12 @@ def editor_pages():
                            f'<icon folder="folder" file="file"/><data mode="{mode}"/></fmlist>\n')
     act = lambda label, x, y, arg, style='main_button_half_height': btn(label, x, y, [('fmtext', arg)], style)
     keys = lambda arg: ''.join(f'<action><touch key="{k}"/><action function="fmtext">{arg}</action></action>\n' for k in ('back', 'home'))
-    out = ('<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_fm_name%') + lst('tree', 1450)
+    out = ('<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_fm_name%')
+           + '<text style="text_m"><placement x="%indent%" y="%row1_y%"/><text>%tw_fm_root%</text></text>\n'
+           + '<fmlist style="listbox"><placement x="%indent%" y="320" w="%content_width%" h="1310"/>'
+           + '<icon folder="folder" file="file"/><data mode="tree"/><tree dir="%accent_color%" line="#A7A59F"/></fmlist>\n'
+           + '<text style="text_m"><placement x="%indent%" y="1650"/><text>{@fmx_dirs_count=Folders}: %tw_fm_dirs%, '
+           + '{@fmx_files_count=files}: %tw_fm_files%</text></text>\n'
            + nav('fm_search') + '</page>\n')
     out += ('<page name="fm_editor">\n' + head('%tw_fm_msg%', '%tw_fm_open%')
             + '<fmeditor><placement x="0" y="%row1_y%" w="1080" h="1520"/><font resource="fixed"/><keyfont resource="font_m"/>'
@@ -1416,10 +1429,13 @@ on property:service.adb.root=1 && property:twrp.adb.unroot=1
     setprop service.adb.root 0
     restart adbd
 '''))
-edit('gui/theme/common/portrait.xml', sub1(
-    '<listitem name="{@zip_sig_chk=Zip signature verification}">\n\t\t\t\t\t<data variable="tw_signed_zip_verify"/>',
-    '<listitem name="{@adb_root_chk=Enable root access for adb}">\n\t\t\t\t\t<data variable="tw_adb_root"/>\n\t\t\t\t</listitem>\n'
-    '\t\t\t\t<listitem name="{@zip_sig_chk=Zip signature verification}">\n\t\t\t\t\t<data variable="tw_signed_zip_verify"/>'))
+def adb_root_setting(s):
+    i = s.index('<page name="settings">')
+    j = s.index('<listitem name="{@zip_sig_chk=', i)
+    assert j < s.index('</page>', i)
+    return s[:j] + ('<listitem name="{@adb_root_chk=Enable root access for adb}">\n'
+                    '\t\t\t\t\t<data variable="tw_adb_root"/>\n\t\t\t\t</listitem>\n\t\t\t\t') + s[j:]
+edit('gui/theme/common/portrait.xml', adb_root_setting)
 for lang, label in (('en', 'Enable root access for adb'), ('ru', 'Включить root-доступ для adb')):
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
         '</resources>', f'\t<string name="adb_root_chk">{label}</string>\n\t</resources>'))
@@ -1476,8 +1492,7 @@ def main_page(s):
                 f'<text>{value}</text></text>\n')
 
     card = ''
-    for sd, name in (('0', 'status_card1'), ('1', 'status_card2')):
-        card += f'<image>{when(("tw_sd_home", sd))}<image resource="{name}"/><placement x="36" y="272"/></image>\n'
+    card += '<image><image resource="status_card2"/><placement x="36" y="272"/></image>\n'
     card += cell(112, 286, '{@st_battery=Battery}', '%tw_battery%')
     card += cell(548, 286, '{@st_data=Data}', '{@st_locked=Encrypted}',
                  [('tw_is_encrypted', 1), ('tw_is_decrypted', 0)], '%accent_color%')
@@ -1485,6 +1500,7 @@ def main_page(s):
     card += cell(548, 286, '{@st_data=Data}', '{@st_plain=Not encrypted}', [('tw_is_encrypted', 0)])
     card += cell(112, 418, '{@st_internal=Internal storage}', '%tw_int_free%')
     card += cell(548, 418, '{@st_sd=SD card}', '%tw_sd_free%', [('tw_sd_home', 1)])
+    card += cell(548, 418, '{@st_sd=SD card}', '{@st_no_card=Not inserted}', [('tw_sd_home', 0)])
     old = '<text>{@twrp_header=Team Win Recovery Project}</text>'
     assert page.count(old) == 1
     page = page.replace(old, '<text>TWRP</text>')
@@ -1541,7 +1557,7 @@ def resources(s):
         lines += f'\t\t<image name="{name}" filename="{filename}" retainaspect="1"/>\n'
     for key in palettes:
         lines += f'\t\t<image name="icb_palette_{key}_fixed" filename="icb_palette_{key}" retainaspect="1"/>\n'
-    for name in ('status_card1', 'status_card2'):
+    for name in ('status_card2',):
         lines += f'\t\t<image name="{name}" filename="{name}"/>\n'
     s = sub1('<image name="main_button" filename="main_button"/>',
              '<image name="main_button" filename="main_button"/>\n' + lines)(s)
@@ -1600,7 +1616,7 @@ def sd_warning(s):
     return s
 
 def arrow_resource(s):
-    return sub1('<image name="status_card1"', '<image name="list_arrow" filename="list_arrow"/>\n\t\t<image name="status_card1"')(s)
+    return sub1('<image name="status_card2"', '<image name="list_arrow" filename="list_arrow"/>\n\t\t<image name="status_card2"')(s)
 
 edit('gui/theme/common/portrait.xml', lambda s: sd_warning(list_arrows(s)))
 edit('gui/theme/portrait_hdpi/ui.xml', arrow_resource)
@@ -1621,6 +1637,12 @@ edit('gui/theme/portrait_hdpi/ui.xml', tabs)
 for lang, col in (('ru', 1), ('en', 2)):
     words = [('palette_btn', 'Цвета', 'Colours'), ('st_battery', 'Уровень батареи', 'Battery level'),
              ('st_internal', 'Внутреннее хранилище', 'Internal storage'), ('st_sd', 'SD-карта', 'SD card'),
+             ('st_no_card', 'Не вставлена', 'Not inserted'),
+             ('reload_note1', 'Заново загружает оформление TWRP.', 'Loads the look of TWRP again.'),
+             ('reload_note2', 'Своя тема TWRP/theme/ui.zip, если есть,', 'Your own theme TWRP/theme/ui.zip if it'),
+             ('reload_note3', 'загрузится вместо встроенной.', 'exists, otherwise the built-in one.'),
+             ('reload_note4', 'Файлы и настройки не меняются.', 'Files and settings are not changed.'),
+             ('fmx_dirs_count', 'Папок', 'Folders'), ('fmx_files_count', 'файлов', 'files'),
              ('st_data', 'Раздел /data', '/data partition'), ('st_locked', 'Зашифрован', 'Encrypted'),
              ('st_open', 'Расшифрован', 'Decrypted'), ('st_plain', 'Не зашифрован', 'Not encrypted')]
     words += [(f'pal_{k}', v[1], v[2]) for k, v in palettes.items()]
@@ -1634,6 +1656,65 @@ for lang, col in (('ru', 1), ('en', 2)):
             return s
         edit('gui/theme/common/languages/ru.xml', short)
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>', extra + '\t</resources>'))
+
+# information that cannot be read is shown as "unknown" instead of nothing; only texts on
+# screen do this, so that actions and conditions keep getting the empty value
+UNKNOWN_HELPER = '''static bool gui_is_info_var(const std::string& var)
+{
+	static const char* const names[] = {
+		"tw_battery", "tw_cpu_temp", "tw_version", "tw_int_free", "tw_sd_free",
+		"tw_storage_display_name", "tw_storage_free_size", "tw_partition_name",
+		"tw_partition_mount_point", "tw_partition_file_system", "tw_partition_size",
+		"tw_partition_used", "tw_partition_free", "tw_partition_backup_size", "tw_active_slot",
+		"tw_restore_file_date", "tw_sdext_size", "tw_swap_size", "tw_fm_new_n", "tw_fm_new_size",
+		"tw_fm_old_n", "tw_fm_old_size",
+	};
+	for (const char* name : names)
+		if (var == name)
+			return true;
+	return false;
+}
+
+static std::string gui_parse(std::string str, bool shown)
+{'''
+
+def unknown_values(s):
+    s = sub1('std::string gui_parse_text(std::string str)\n{', UNKNOWN_HELPER)(s)
+    s = sub1('''			else if (DataManager::GetValue(var, value) == 0)
+				str.insert(next, value);''', '''			else {
+				bool found = DataManager::GetValue(var, value) == 0;
+				if (shown && gui_is_info_var(var) && (!found || value.empty() || value == "-")) {
+					value = "unknown";
+					// a unit after it says nothing
+					for (const char* unit : { "MB", " MB", " \\xc2\\xb0""C" })
+						if (str.compare(next, strlen(unit), unit) == 0) {
+							str.erase(next, strlen(unit));
+							break;
+						}
+					str.insert(next, value);
+				} else if (found) {
+					str.insert(next, value);
+				}
+			}''')(s)
+    return sub1('std::string gui_lookup(const std::string& resource_name, const std::string& default_value) {', '''std::string gui_parse_text(std::string str)
+{
+	return gui_parse(str, false);
+}
+
+std::string gui_display_text(std::string str)
+{
+	return gui_parse(str, true);
+}
+
+std::string gui_lookup(const std::string& resource_name, const std::string& default_value) {''')(s)
+edit('gui/gui.cpp', unknown_values)
+edit('gui/gui.hpp', sub1('std::string gui_parse_text(std::string inText);',
+                         'std::string gui_parse_text(std::string inText);\nstd::string gui_display_text(std::string inText);'))
+
+def shown_texts(s):
+    assert s.count('gui_parse_text(mText)') == 4
+    return s.replace('gui_parse_text(mText)', 'gui_display_text(mText)')
+edit('gui/text.cpp', shown_texts)
 
 # the palette is applied while the theme loads: {pal} in picture names and the accent colours
 keys = ', '.join(f'"{k}"' for k in palettes)
@@ -1868,7 +1949,10 @@ def home_info(s):
 	// a locked /data says nothing about the space in it
 	const bool locked = DataManager::GetIntValue("tw_is_encrypted") != 0 && DataManager::GetIntValue("tw_is_decrypted") == 0;
 	const string internal = locked ? "" : free_space("/data");
-	const string card = free_space("/external_sd");
+	string card = free_space("/external_sd");
+	TWPartition* sd = Find_Partition_By_Path("/external_sd");
+	if (card.empty() && sd != NULL && sd->Is_Present)
+		card = "-";
 	DataManager::SetValue("tw_int_free", internal.empty() ? "-" : internal);
 	DataManager::SetValue("tw_sd_free", card);
 	DataManager::SetValue("tw_sd_home", card.empty() ? 0 : 1);

@@ -8,6 +8,7 @@ void FmTree_Clear();
 void FmTree_Add(int depth, const std::string& name, const std::string& path, bool dir,
 		unsigned long long size = 0);
 void FmTree_Sort();                            // folders first, then files, heaviest first
+void FmTree_Count(int& dirs, int& files);
 
 bool FmText_Load(const std::string& path);      // false: not editable, see FmText_Error()
 const std::string& FmText_Error();

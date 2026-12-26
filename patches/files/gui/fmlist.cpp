@@ -9,6 +9,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <algorithm>
+#include <sys/types.h>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,8 @@ int gui_changePage(std::string newPage);
 
 namespace {
 
-struct Node { int depth; std::string name, path; bool dir, open; unsigned long long size; };
+// mark and link are what "tree -F" writes after a name: / = | * and -> target
+struct Node { int depth; std::string name, path; bool dir, open; unsigned long long size; std::string mark, link; };
 
 std::vector<Node> tree;
 std::vector<std::string> lines;
@@ -83,6 +85,20 @@ std::string pretty_json(const std::string& in)
 
 } // namespace
 
+static std::string size_text(unsigned long long bytes)
+{
+	const char* units[] = { "Б", "КБ", "МБ", "ГБ" };
+	double v = bytes;
+	int u = 0;
+	while (v >= 1024 && u < 3) {
+		v /= 1024;
+		u++;
+	}
+	char buf[32];
+	snprintf(buf, sizeof(buf), u && v < 10 ? "%.1f %s" : "%.0f %s", v, units[u]);
+	return buf;
+}
+
 void FmTree_Clear()
 {
 	tree.clear();
@@ -92,7 +108,54 @@ void FmTree_Clear()
 void FmTree_Add(int depth, const std::string& name, const std::string& path, bool dir,
 		unsigned long long size)
 {
-	tree.push_back({depth, name, path, dir, true, size});
+	Node n = {depth, name, path, dir, true, size, dir ? "/" : "", ""};
+	struct stat st;
+	if (lstat(path.c_str(), &st) == 0) {
+		if (S_ISLNK(st.st_mode)) {
+			char target[256];
+			ssize_t len = readlink(path.c_str(), target, sizeof(target));
+			if (len > 0)
+				n.link = " -> " + std::string(target, len);
+			n.mark = "";
+		} else if (S_ISSOCK(st.st_mode)) {
+			n.mark = "=";
+		} else if (S_ISFIFO(st.st_mode)) {
+			n.mark = "|";
+		} else if (S_ISREG(st.st_mode) && (st.st_mode & 0111)) {
+			n.mark = "*";
+		}
+	}
+	tree.push_back(n);
+}
+
+void FmTree_Count(int& dirs, int& files)
+{
+	dirs = files = 0;
+	for (const Node& n : tree)
+		(n.dir ? dirs : files)++;
+}
+
+// is there another entry on this level below row i, before its branch ends
+static bool branch_goes_on(const std::vector<size_t>& vis, size_t i, int level)
+{
+	for (size_t j = i + 1; j < vis.size(); j++) {
+		if (tree[vis[j]].depth < level)
+			return false;
+		if (tree[vis[j]].depth == level)
+			return true;
+	}
+	return false;
+}
+
+static std::string row_text(const Node& n)
+{
+	std::string text;
+	if (!n.dir)
+		text = "[" + size_text(n.size) + "]  ";
+	text += n.name + n.mark + n.link;
+	if (n.dir && !n.open)
+		text += "  [+]";
+	return text;
 }
 
 // sorts the children of one folder; each child moves together with its own subtree
@@ -125,20 +188,6 @@ void FmTree_Sort()
 {
 	tree = sorted(tree);
 	generation++;
-}
-
-static std::string size_text(unsigned long long bytes)
-{
-	const char* units[] = { "Б", "КБ", "МБ", "ГБ" };
-	double v = bytes;
-	int u = 0;
-	while (v >= 1024 && u < 3) {
-		v /= 1024;
-		u++;
-	}
-	char buf[32];
-	snprintf(buf, sizeof(buf), u && v < 10 ? "%.1f %s" : "%.0f %s", v, units[u]);
-	return buf;
 }
 
 bool FmText_Load(const std::string& path)
@@ -280,12 +329,19 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mFolderIcon = LoadAttrImage(child, "folder");
 		mFileIcon = LoadAttrImage(child, "file");
 	}
-	int w = 0, h = 0;
-	if (mFolderIcon && mFolderIcon->GetResource()) {
-		w = mFolderIcon->GetWidth();
-		h = mFolderIcon->GetHeight();
+	mDirColor = mLineColor = mFontColor;
+	child = FindNode(node, "tree");
+	if (child) {
+		mDirColor = LoadAttrColor(child, "dir", mFontColor);
+		mLineColor = LoadAttrColor(child, "line", mFontColor);
 	}
-	SetMaxIconSize(w, h);
+	// the branch lines run from row to row without a break
+	mSeparatorH = 0;
+	// no pictures are drawn, their size only keeps the rows high enough to touch
+	int h = 0;
+	if (mFolderIcon && mFolderIcon->GetResource())
+		h = mFolderIcon->GetHeight();
+	SetMaxIconSize(0, h);
 }
 
 int GUIFmList::Update(void)
@@ -317,19 +373,39 @@ size_t GUIFmList::GetItemCount()
 	return visible_nodes().size();
 }
 
+// drawn like "tree": the branches are lines, so they fit any font and row height
 void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 {
 	std::vector<size_t> vis = visible_nodes();
 	if (index >= vis.size())
 		return;
 	const Node& n = tree[vis[index]];
-	std::string text(std::min(n.depth, 8) * 4, ' ');
-	if (n.dir)
-		text += n.open ? "- " : "+ ";
-	text += n.name;
-	if (!n.dir)
-		text += "   (" + size_text(n.size) + ")";
-	RenderStdItem(yPos, selected, n.dir ? mFolderIcon : mFileIcon, text.c_str());
+	const int step = 40, thick = 3, middle = yPos + actualItemHeight / 2;
+	const int depth = std::min(n.depth, 8);
+
+	if (selected && hasHighlightColor) {
+		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
+		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
+	}
+	gr_color(mLineColor.red, mLineColor.green, mLineColor.blue, mLineColor.alpha);
+	for (int level = 0; level <= depth; level++) {
+		int x = mRenderX + 8 + level * step;
+		bool more = branch_goes_on(vis, index, level);
+		if (level < depth) {
+			if (more)
+				gr_fill(x, yPos, thick, actualItemHeight);        // |
+		} else {
+			gr_fill(x, yPos, thick, more ? actualItemHeight : middle - yPos + thick);
+			gr_fill(x, middle, step - 12, thick);                     // |-- or `--
+		}
+	}
+	const COLOR& color = n.dir ? mDirColor : mFontColor;
+	gr_color(color.red, color.green, color.blue, color.alpha);
+	if (mFont && mFont->GetResource()) {
+		int x = mRenderX + 8 + (depth + 1) * step;
+		gr_textEx_scaleW(x, middle, row_text(n).c_str(), mFont->GetResource(),
+				mRenderX + mRenderW - x, TEXT_ONLY_RIGHT, 0);
+	}
 }
 
 void GUIFmList::NotifySelect(size_t index)

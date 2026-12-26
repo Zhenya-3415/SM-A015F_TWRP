@@ -25,7 +25,7 @@ card('main_button', (504, 288), (36, 32, 468, 256))
 card('main_button_half_height', (504, 192), (36, 32, 468, 160))
 card('main_button_half_height_full_width', (1008, 192), (36, 32, 972, 160))
 # the state of the phone: two rows of blocks, the lower one split only when there is an SD card
-for name, split in (('status_card1', False), ('status_card2', True)):
+for name, split in (('status_card2', True),):
     scale = 4
     im = Image.new('RGBA', (1008 * scale, 272 * scale))
     draw = ImageDraw.Draw(im)

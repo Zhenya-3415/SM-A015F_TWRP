@@ -2,8 +2,6 @@
 PALETTES = {                  # key: (accent, ru, en); the first one is the default
     'amber': ('#FFB020', 'Янтарная', 'Amber'),
     'blue': ('#3DADF2', 'Синяя', 'Blue'),
-    'green': ('#3DD68C', 'Зелёная', 'Green'),
-    'violet': ('#A78BFA', 'Фиолетовая', 'Violet'),
 }
 BACKGROUND = '#0E0F11'
 CARD = '#191B1F'
