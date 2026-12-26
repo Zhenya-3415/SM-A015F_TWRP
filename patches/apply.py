@@ -1470,7 +1470,7 @@ protected:
 	COLOR mTextColor, mBackColor, mKeyColor, mAccentColor;
 	std::vector<LockKey> mKeys;
 	std::string mEntry, mFirst, mMessage, mShown;
-	int mMode, mStep, mType, mNewType, mLang, mShift, mPressed, mTouchX, mTouchY, mStartY;
+	int mMode, mStep, mType, mNewType, mShift, mPressed, mTouchX, mTouchY, mStartY;
 	bool mSymbols, mRedraw, mDrawing;
 };
 

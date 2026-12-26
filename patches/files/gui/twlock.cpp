@@ -32,13 +32,11 @@ namespace {
 const int ITERATIONS = 20000;
 const size_t NOTES = 20;
 const double GRACE = 0.6;          // seconds in which power pressed again takes the lock back
-const int TRIES = 5, WAIT = 30;
 
 std::vector<Note> notes;
 bool active = false, was_active = false;
 double engaged_at = 0;
 std::string usb_udc;               // the USB controller that was taken from the gadget
-int wrong = 0;
 double blocked_until = 0;
 
 double seconds_now()
@@ -103,6 +101,33 @@ std::string read_word(const char* path)
 		buf[0] = 0;
 	fclose(f);
 	return buf;
+}
+
+// seconds to wait after this many wrong tries in a row
+int wait_after(int wrong)
+{
+	if (wrong >= 25)
+		return 3600;
+	if (wrong == 0 || wrong % 5 != 0)
+		return 0;
+	static const int steps[] = { 30, 60, 300, 900 };
+	return steps[wrong / 5 - 1];
+}
+
+int read_wrong()
+{
+	return atoi(read_word(TW_LOCK_FILE ".fails").c_str());
+}
+
+void write_wrong(int wrong)
+{
+	FILE* f = fopen(TW_LOCK_FILE ".fails", "w");
+	if (!f)
+		return;
+	fprintf(f, "%d\n", wrong);
+	fflush(f);
+	fsync(fileno(f));
+	fclose(f);
 }
 
 // detaches the gadget from the controller: adb and MTP are gone until the phone is unlocked
@@ -190,6 +215,7 @@ void Lock_ScreenOn()
 void Lock_Start()
 {
 	if (Lock_Type() != LOCK_NONE) {
+		blocked_until = seconds_now() + wait_after(read_wrong());
 		Lock_ScreenOff();
 		was_active = true;
 	}
@@ -198,7 +224,6 @@ void Lock_Start()
 void Lock_Open()
 {
 	active = false;
-	wrong = 0;
 	usb_open();
 	gui_changeOverlay("");
 }
@@ -292,15 +317,13 @@ namespace {
 
 enum { MODE_LOCKED, MODE_SETUP, MODE_SHADE };
 enum { STEP_OLD, STEP_TYPE, STEP_NEW, STEP_AGAIN };
-enum { K_CHAR, K_SHIFT, K_BACK, K_OK, K_SPACE, K_LANG, K_SYMBOLS,
+enum { K_CHAR, K_SHIFT, K_BACK, K_OK, K_SPACE, K_SYMBOLS,
 	K_PIN, K_PASSWORD, K_PATTERN, K_OFF, K_CLEAR, K_CLOSE };
 const int ROW_H = 116;
 
-const char* LETTERS[2][2][4] = {
-	{ { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" },
-	  { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" } },
-	{ { "1234567890", "йцукенгшщзхъ", "фывапролджэё", "ячсмитьбю" },
-	  { "1234567890", "ЙЦУКЕНГШЩЗХЪ", "ФЫВАПРОЛДЖЭЁ", "ЯЧСМИТЬБЮ" } },
+const char* LETTERS[2][4] = {
+	{ "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" },
+	{ "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" },
 };
 const char* SYMBOLS[4] = { "1234567890", "!@#$%^&*()", "-_=+[]{}<>", ";:,'\"\\|/?`~" };
 
@@ -330,7 +353,7 @@ GUILock::GUILock(xml_node<>* node) : GUIObject(node)
 	mMode = MODE_LOCKED;
 	mStep = STEP_TYPE;
 	mType = mNewType = LOCK_NONE;
-	mLang = mShift = 0;
+	mShift = 0;
 	mSymbols = mRedraw = mDrawing = false;
 	mPressed = -1;
 	mTouchX = mTouchY = mStartY = 0;
@@ -380,16 +403,17 @@ void GUILock::Submit()
 	if (mMode == MODE_LOCKED || mStep == STEP_OLD) {
 		if (seconds_now() < blocked_until || mEntry.empty())
 			return;
+		// counted before the check, so that pulling the battery does not give a free try
+		int wrong = read_wrong() + 1;
+		write_wrong(wrong);
 		if (!Lock_Check(mEntry)) {
 			mEntry.clear();
 			mMessage = "Неверно";
-			if (++wrong >= TRIES) {
-				wrong = 0;
-				blocked_until = seconds_now() + WAIT;
-			}
+			if (wait_after(wrong))
+				blocked_until = seconds_now() + wait_after(wrong);
 			return;
 		}
-		wrong = 0;
+		write_wrong(0);
 		mEntry.clear();
 		mMessage.clear();
 		if (mMode == MODE_LOCKED)
@@ -445,7 +469,6 @@ void GUILock::Press(const LockKey k)
 		break;
 	case K_OK: Submit(); break;
 	case K_SHIFT: mShift = (mShift + 1) % 3; break;
-	case K_LANG: mLang = 1 - mLang; mSymbols = false; break;
 	case K_SYMBOLS: mSymbols = !mSymbols; break;
 	case K_PIN: case K_PASSWORD: case K_PATTERN:
 		mNewType = k.code == K_PIN ? LOCK_PIN : k.code == K_PASSWORD ? LOCK_PASSWORD : LOCK_PATTERN;
@@ -499,7 +522,7 @@ void GUILock::BuildKeys()
 	} else if (Kind() == LOCK_PASSWORD) {
 		const int top = bottom - 5 * ROW_H;
 		for (int row = 0; row < 4; row++) {
-			std::string chars = mSymbols ? SYMBOLS[row] : LETTERS[mLang][mShift ? 1 : 0][row];
+			std::string chars = mSymbols ? SYMBOLS[row] : LETTERS[mShift ? 1 : 0][row];
 			std::vector<std::string> list;
 			for (size_t p = 0; p < chars.size(); p = next_char(chars, p))
 				list.push_back(chars.substr(p, next_char(chars, p) - p));
@@ -514,8 +537,7 @@ void GUILock::BuildKeys()
 		}
 		const int y = top + 4 * ROW_H;
 		Button(x0, y, w * 15 / 100, ROW_H, K_SYMBOLS, mSymbols ? "ABC" : "#+=");
-		Button(x0 + w * 15 / 100, y, w * 17 / 100, ROW_H, K_LANG, mLang ? "RU" : "EN");
-		Button(x0 + w * 32 / 100, y, w * 40 / 100, ROW_H, K_SPACE, "пробел");
+		Button(x0 + w * 15 / 100, y, w * 57 / 100, ROW_H, K_SPACE, "пробел");
 		Button(x0 + w * 72 / 100, y, w - w * 72 / 100, ROW_H, K_OK, "Готово");
 	}
 }
@@ -654,7 +676,12 @@ int GUILock::Render(void)
 		std::string message = mMessage;
 		double left = blocked_until - seconds_now();
 		if (left > 0 && (mMode == MODE_LOCKED || mStep == STEP_OLD))
-			message = "Слишком много попыток. Подождите, с: " + std::to_string((int)left + 1);
+			{
+			char clock[16];
+			int sec = (int)left + 1;
+			snprintf(clock, sizeof(clock), "%d:%02d", sec / 60, sec % 60);
+			message = "Подождите: " + std::string(clock);
+		}
 		Text(middle, y + 140, message, mFont, mAccentColor, mRenderW - 40);
 	}
 

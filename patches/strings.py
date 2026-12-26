@@ -70,7 +70,7 @@ STRINGS = [
     ('lk_enter_pin', 'Enter the PIN', 'Введите ПИН-код'),
     ('lk_enter_password', 'Enter the password', 'Введите пароль'),
     ('lk_draw', 'Draw the pattern', 'Нарисуйте ключ'),
-    ('lk_wait', 'Too many tries. Wait, s: ', 'Слишком много попыток. Подождите, с: '),
+    ('lk_wait', 'Wait: ', 'Подождите: '),
     ('lk_running', 'Operation in progress', 'Выполняется операция'),
     ('nt_flash', 'Flashing', 'Прошивка'),
     ('nt_backup', 'Backup', 'Резервная копия'),
