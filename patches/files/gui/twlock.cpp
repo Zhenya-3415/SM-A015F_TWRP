@@ -81,6 +81,47 @@ bool read_lock(int& type, std::string& salt, std::string& hash)
 	return ok;
 }
 
+bool read_duress(std::string& salt, std::string& hash)
+{
+	FILE* f = fopen(TW_LOCK_FILE, "r");
+	if (!f)
+		return false;
+	char s[65] = "", h[65] = "";
+	bool ok = fscanf(f, "%*d %*64s %*64s %64s %64s", s, h) == 2;
+	fclose(f);
+	salt = s;
+	hash = h;
+	return ok;
+}
+
+std::string new_salt()
+{
+	unsigned char random[16] = {0};
+	FILE* r = fopen("/dev/urandom", "rb");
+	if (!r)
+		return "";
+	bool ok = fread(random, 1, sizeof(random), r) == sizeof(random);
+	fclose(r);
+	return ok ? hex(random, sizeof(random)) : "";
+}
+
+// the whole file or nothing
+bool save_lock(const std::string& text)
+{
+	std::string tmp = std::string(TW_LOCK_FILE) + ".new";
+	FILE* f = fopen(tmp.c_str(), "w");
+	if (!f)
+		return false;
+	bool ok = fputs(text.c_str(), f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+	ok = fclose(f) == 0 && ok;
+	chmod(tmp.c_str(), 0600);
+	if (ok)
+		ok = rename(tmp.c_str(), TW_LOCK_FILE) == 0;
+	if (!ok)
+		unlink(tmp.c_str());
+	return ok;
+}
+
 bool write_file(const char* path, const std::string& value)
 {
 	int fd = open(path, O_WRONLY | O_CLOEXEC);
@@ -166,29 +207,38 @@ bool Lock_Set(int type, const std::string& secret)
 {
 	if (type == LOCK_NONE)
 		return unlink(TW_LOCK_FILE) == 0 || Lock_Type() == LOCK_NONE;
-	unsigned char random[16] = {0};
-	FILE* r = fopen("/dev/urandom", "rb");
-	if (!r || fread(random, 1, sizeof(random), r) != sizeof(random)) {
-		if (r)
-			fclose(r);
-		return false;
-	}
-	fclose(r);
-	std::string salt = hex(random, sizeof(random)), hash = derive(secret, salt);
+	std::string salt = new_salt(), hash = salt.empty() ? "" : derive(secret, salt);
 	if (hash.empty())
 		return false;
-	std::string tmp = std::string(TW_LOCK_FILE) + ".new";
-	FILE* f = fopen(tmp.c_str(), "w");
-	if (!f)
+	return save_lock(std::to_string(type) + " " + salt + " " + hash + "\n");
+}
+
+bool Lock_Has_Duress()
+{
+	std::string salt, hash;
+	return read_duress(salt, hash);
+}
+
+bool Lock_Is_Duress(const std::string& secret)
+{
+	std::string salt, hash;
+	return read_duress(salt, hash) && derive(secret, salt) == hash;
+}
+
+bool Lock_Set_Duress(const std::string& secret)
+{
+	int type;
+	std::string salt, hash;
+	if (!read_lock(type, salt, hash))
 		return false;
-	bool ok = fprintf(f, "%d %s %s\n", type, salt.c_str(), hash.c_str()) > 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
-	ok = fclose(f) == 0 && ok;
-	chmod(tmp.c_str(), 0600);
-	if (ok)
-		ok = rename(tmp.c_str(), TW_LOCK_FILE) == 0;
-	if (!ok)
-		unlink(tmp.c_str());
-	return ok;
+	std::string text = std::to_string(type) + " " + salt + " " + hash + "\n";
+	if (!secret.empty()) {
+		std::string salt2 = new_salt(), hash2 = salt2.empty() ? "" : derive(secret, salt2);
+		if (hash2.empty() || Lock_Check(secret))
+			return false;
+		text += salt2 + " " + hash2 + "\n";
+	}
+	return save_lock(text);
 }
 
 bool Lock_Active() { return active; }
@@ -316,9 +366,9 @@ void Torch_Toggle()
 namespace {
 
 enum { MODE_LOCKED, MODE_SETUP, MODE_SHADE };
-enum { STEP_OLD, STEP_TYPE, STEP_NEW, STEP_AGAIN };
+enum { STEP_OLD, STEP_TYPE, STEP_WARN, STEP_NEW, STEP_AGAIN };
 enum { K_CHAR, K_SHIFT, K_BACK, K_OK, K_SPACE, K_SYMBOLS,
-	K_PIN, K_PASSWORD, K_PATTERN, K_OFF, K_CLEAR, K_CLOSE };
+	K_PIN, K_PASSWORD, K_PATTERN, K_OFF, K_DURESS, K_DURESS_OFF, K_AGREE, K_CANCEL, K_CLEAR, K_CLOSE };
 const int ROW_H = 116;
 
 const char* LETTERS[2][4] = {
@@ -354,7 +404,7 @@ GUILock::GUILock(xml_node<>* node) : GUIObject(node)
 	mStep = STEP_TYPE;
 	mType = mNewType = LOCK_NONE;
 	mShift = 0;
-	mSymbols = mRedraw = mDrawing = false;
+	mSymbols = mRedraw = mDrawing = mDuress = false;
 	mPressed = -1;
 	mTouchX = mTouchY = mStartY = 0;
 	if (!node)
@@ -382,7 +432,7 @@ void GUILock::SetPageFocus(int inFocus)
 	mEntry.clear();
 	mFirst.clear();
 	mMessage.clear();
-	mDrawing = false;
+	mDrawing = mDuress = false;
 	mPressed = -1;
 	mShift = 0;
 	mType = Lock_Type();
@@ -393,16 +443,25 @@ void GUILock::SetPageFocus(int inFocus)
 // what has to be typed at this moment
 int GUILock::Kind() const
 {
-	if (mMode == MODE_SHADE || (mMode == MODE_SETUP && mStep == STEP_TYPE))
+	if (mMode == MODE_SHADE || (mMode == MODE_SETUP && (mStep == STEP_TYPE || mStep == STEP_WARN)))
 		return LOCK_NONE;
 	return mMode == MODE_SETUP && mStep >= STEP_NEW ? mNewType : mType;
 }
 
 void GUILock::Submit()
 {
+	// before the delay and the count of wrong tries: it has to work at any moment
+	if (mMode == MODE_LOCKED && !mEntry.empty() && Lock_Is_Duress(mEntry)) {
+		mEntry.clear();
+		Lock_Wipe();
+		return;
+	}
 	if (mMode == MODE_LOCKED || mStep == STEP_OLD) {
-		if (seconds_now() < blocked_until || mEntry.empty())
+		if (seconds_now() < blocked_until || mEntry.empty()) {
+			if (Kind() == LOCK_PATTERN)
+				mEntry.clear();
 			return;
+		}
 		// counted before the check, so that pulling the battery does not give a free try
 		int wrong = read_wrong() + 1;
 		write_wrong(wrong);
@@ -428,6 +487,11 @@ void GUILock::Submit()
 		return;
 	}
 	if (mStep == STEP_NEW) {
+		if (mDuress && Lock_Check(mEntry)) {
+			mMessage = "Совпадает с обычным кодом";
+			mEntry.clear();
+			return;
+		}
 		mFirst = mEntry;
 		mEntry.clear();
 		mMessage.clear();
@@ -437,6 +501,10 @@ void GUILock::Submit()
 	if (mEntry != mFirst) {
 		mMessage = "Не совпадает, начните заново";
 		mStep = STEP_NEW;
+	} else if (mDuress) {
+		mMessage = Lock_Set_Duress(mEntry) ? "Стирающий код задан" : "Не удалось записать на /cache";
+		mDuress = false;
+		mStep = STEP_TYPE;
 	} else if (Lock_Set(mNewType, mEntry)) {
 		mMessage = "Блокировка включена";
 		mType = mNewType;
@@ -473,8 +541,23 @@ void GUILock::Press(const LockKey k)
 	case K_PIN: case K_PASSWORD: case K_PATTERN:
 		mNewType = k.code == K_PIN ? LOCK_PIN : k.code == K_PASSWORD ? LOCK_PASSWORD : LOCK_PATTERN;
 		mStep = STEP_NEW;
+		mDuress = false;
 		mEntry.clear();
 		mMessage.clear();
+		break;
+	case K_DURESS:
+		mStep = STEP_WARN;
+		mMessage.clear();
+		break;
+	case K_AGREE:
+		mDuress = true;
+		mNewType = mType;
+		mStep = STEP_NEW;
+		mEntry.clear();
+		break;
+	case K_CANCEL: mStep = STEP_TYPE; break;
+	case K_DURESS_OFF:
+		mMessage = Lock_Set_Duress("") ? "Стирающий код убран" : "Не удалось записать на /cache";
 		break;
 	case K_OFF:
 		if (Lock_Set(LOCK_NONE, "")) {
@@ -509,8 +592,18 @@ void GUILock::BuildKeys()
 		Button(x0 + 48, top, w - 96, 150, K_PIN, "ПИН-код");
 		Button(x0 + 48, top + 180, w - 96, 150, K_PASSWORD, "Пароль");
 		Button(x0 + 48, top + 360, w - 96, 150, K_PATTERN, "Графический ключ");
-		if (mType != LOCK_NONE)
+		if (mType != LOCK_NONE) {
 			Button(x0 + 48, top + 540, w - 96, 150, K_OFF, "Выключить блокировку");
+			if (Lock_Has_Duress())
+				Button(x0 + 48, top + 720, w - 96, 150, K_DURESS_OFF, "Убрать стирающий код");
+			else
+				Button(x0 + 48, top + 720, w - 96, 150, K_DURESS, "Задать стирающий код");
+		}
+		return;
+	}
+	if (mMode == MODE_SETUP && mStep == STEP_WARN) {
+		Button(x0 + 48, mRenderY + 900, w - 96, 150, K_AGREE, "Понимаю, задать");
+		Button(x0 + 48, mRenderY + 1080, w - 96, 150, K_CANCEL, "Отмена");
 		return;
 	}
 	if (Kind() == LOCK_PIN) {
@@ -656,11 +749,22 @@ int GUILock::Render(void)
 	}
 
 	if (mMode != MODE_SHADE) {
+		if (mMode == MODE_SETUP && mStep == STEP_WARN) {
+			Text(middle, mRenderY + 300, "Внимание", mBigFont, mAccentColor, mRenderW);
+			Text(middle, mRenderY + 440, "Если ввести этот код на экране блокировки,", mFont, mTextColor, mRenderW - 40);
+			Text(middle, mRenderY + 510, "все данные телефона будут стёрты.", mFont, mTextColor, mRenderW - 40);
+			Text(middle, mRenderY + 580, "Вернуть их будет нельзя.", mFont, mTextColor, mRenderW - 40);
+			Text(middle, mRenderY + 700, "Смена обычного кода убирает стирающий.", mFont, mTextColor, mRenderW - 40);
+		}
 		std::string title;
-		if (mMode == MODE_SETUP && mStep == STEP_TYPE)
+		if (mMode == MODE_SETUP && mStep == STEP_WARN)
+			title = "";
+		else if (mMode == MODE_SETUP && mStep == STEP_TYPE)
 			title = "Чем защищать рекавери?";
 		else if (mStep == STEP_AGAIN && mMode == MODE_SETUP)
 			title = "Повторите";
+		else if (mMode == MODE_SETUP && mStep == STEP_NEW && mDuress)
+			title = "Новый стирающий код";
 		else if (mMode == MODE_SETUP && mStep == STEP_NEW)
 			title = kind == LOCK_PIN ? "Новый ПИН-код" : kind == LOCK_PASSWORD ? "Новый пароль" : "Новый графический ключ";
 		else
@@ -752,7 +856,8 @@ int GUILock::NotifyTouch(TOUCH_STATE state, int x, int y)
 				break;
 			}
 		}
-		if (pattern && mPressed < 0 && seconds_now() >= blocked_until) {
+		// drawn even during a wait: the wiping pattern has to work at any moment
+		if (pattern && mPressed < 0) {
 			mEntry.clear();
 			mMessage.clear();
 			Trace(x, y);

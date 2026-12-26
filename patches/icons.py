@@ -96,6 +96,7 @@ KEYS = {
     'fastboot_button': 'fastboot', 'file_manager_btn': 'files',
     'fm_open_terminal_btn': 'terminal_here', 'fmx_apply': 'apply', 'fmx_copy': 'copy',
     'fmx_create': 'create', 'fmx_delete': 'delete', 'fmx_discard': 'discard', 'fmx_file': 'file',
+    'fmx_multi': 'files', 'fmx_move': 'paste', 'fmx_all': 'ok',
     'fmx_folder': 'files', 'fmx_open': 'open', 'fmx_paste': 'paste', 'fmx_perms': 'perms',
     'fmx_rename': 'rename', 'fmx_save': 'save', 'fmx_search': 'search', 'fmx_type': 'digits',
     'format_data_btn': 'format', 'install_btn': 'install', 'install_cancel': 'cancel',

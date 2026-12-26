@@ -10,6 +10,16 @@ void FmTree_Add(int depth, const std::string& name, const std::string& path, boo
 void FmTree_Sort();                            // folders first, then files, heaviest first
 void FmTree_Count(int& dirs, int& files);
 
+// several files at once: the entries of one folder with their marks
+struct FmEntry { std::string name, path; bool dir, marked; unsigned long long size; };
+void FmSel_Open(const std::string& dir);
+const std::string& FmSel_Dir();
+std::vector<FmEntry>& FmSel_Entries();
+void FmSel_All(bool marked);
+size_t FmSel_Count();
+void FmSel_Keep();                             // the marked paths stay while another folder is chosen
+const std::vector<std::string>& FmSel_Kept();
+
 bool FmText_Load(const std::string& path);      // false: not editable, see FmText_Error()
 const std::string& FmText_Error();
 bool FmText_Dirty();

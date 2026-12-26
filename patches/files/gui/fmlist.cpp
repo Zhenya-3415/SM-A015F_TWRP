@@ -1,5 +1,6 @@
 // File manager: search tree and text editor, shown as native TWRP scroll lists
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -28,6 +29,9 @@ namespace {
 struct Node { int depth; std::string name, path; bool dir, open; unsigned long long size; std::string mark, link; };
 
 std::vector<Node> tree;
+std::vector<FmEntry> entries;
+std::vector<std::string> kept;
+std::string folder = "/";
 std::vector<std::string> lines;
 std::string file_path, load_error;
 bool dirty = false, crlf = false, final_newline = true, ready = false, was_empty = false;
@@ -190,6 +194,66 @@ void FmTree_Sort()
 	generation++;
 }
 
+void FmSel_Open(const std::string& dir)
+{
+	folder = dir.empty() ? "/" : dir;
+	entries.clear();
+	DIR* d = opendir(folder.c_str());
+	if (d) {
+		while (dirent* e = readdir(d)) {
+			std::string n = e->d_name;
+			if (n == "." || n == "..")
+				continue;
+			std::string full = (folder == "/" ? "" : folder) + "/" + n;
+			struct stat st;
+			bool known = lstat(full.c_str(), &st) == 0;
+			bool is_dir = known && S_ISDIR(st.st_mode);
+			entries.push_back({n, full, is_dir, false, known && !is_dir ? (unsigned long long)st.st_size : 0});
+		}
+		closedir(d);
+	}
+	std::sort(entries.begin(), entries.end(), [](const FmEntry& a, const FmEntry& b) {
+		return a.dir != b.dir ? a.dir : a.name < b.name;
+	});
+	DataManager::SetValue("tw_fm_sel_dir", folder);
+	DataManager::SetValue("tw_fm_sel_n", "0");
+	generation++;
+}
+
+const std::string& FmSel_Dir() { return folder; }
+std::vector<FmEntry>& FmSel_Entries() { return entries; }
+
+size_t FmSel_Count()
+{
+	size_t n = 0;
+	for (const FmEntry& e : entries)
+		n += e.marked;
+	return n;
+}
+
+static void marks_changed()
+{
+	DataManager::SetValue("tw_fm_sel_n", std::to_string(FmSel_Count()));
+	revision++;
+}
+
+void FmSel_All(bool marked)
+{
+	for (FmEntry& e : entries)
+		e.marked = marked;
+	marks_changed();
+}
+
+void FmSel_Keep()
+{
+	kept.clear();
+	for (const FmEntry& e : entries)
+		if (e.marked)
+			kept.push_back(e.path);
+}
+
+const std::vector<std::string>& FmSel_Kept() { return kept; }
+
 bool FmText_Load(const std::string& path)
 {
 	lines.clear();
@@ -329,6 +393,17 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mFolderIcon = LoadAttrImage(child, "folder");
 		mFileIcon = LoadAttrImage(child, "file");
 	}
+	mChecked = mUnchecked = NULL;
+	mSelect = false;
+	mTouchX = 0;
+	xml_node<>* data = FindNode(node, "data");
+	if (data && data->first_attribute("mode"))
+		mSelect = std::string(data->first_attribute("mode")->value()) == "select";
+	child = FindNode(node, "check");
+	if (child) {
+		mChecked = LoadAttrImage(child, "on");
+		mUnchecked = LoadAttrImage(child, "off");
+	}
 	mDirColor = mLineColor = mFontColor;
 	child = FindNode(node, "tree");
 	if (child) {
@@ -336,12 +411,79 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mLineColor = LoadAttrColor(child, "line", mFontColor);
 	}
 	// the branch lines run from row to row without a break
-	mSeparatorH = 0;
+	if (!mSelect)
+		mSeparatorH = 0;
 	// no pictures are drawn, their size only keeps the rows high enough to touch
 	int h = 0;
 	if (mFolderIcon && mFolderIcon->GetResource())
 		h = mFolderIcon->GetHeight();
 	SetMaxIconSize(0, h);
+}
+
+// the first row leads one folder up
+size_t GUIFmList::UpRows() const
+{
+	return FmSel_Dir() == "/" ? 0 : 1;
+}
+
+void GUIFmList::RenderEntry(size_t index, int yPos, bool selected)
+{
+	if (selected && hasHighlightColor) {
+		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
+		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
+	}
+	const int middle = yPos + actualItemHeight / 2;
+	const bool up = index < UpRows();
+	if (!up && index - UpRows() >= FmSel_Entries().size())
+		return;
+	const FmEntry* e = up ? NULL : &FmSel_Entries()[index - UpRows()];
+	int x = mRenderX + 8;
+	ImageResource* box = e && e->marked ? mChecked : mUnchecked;
+	if (box && box->GetResource()) {
+		if (e)
+			gr_blit(box->GetResource(), 0, 0, box->GetWidth(), box->GetHeight(), x, middle - box->GetHeight() / 2);
+		x += box->GetWidth() + 24;
+	}
+	ImageResource* icon = !e || e->dir ? mFolderIcon : mFileIcon;
+	if (icon && icon->GetResource()) {
+		gr_blit(icon->GetResource(), 0, 0, icon->GetWidth(), icon->GetHeight(), x, middle - icon->GetHeight() / 2);
+		x += icon->GetWidth() + 20;
+	}
+	std::string text = up ? ".." : e->name;
+	if (e && !e->dir)
+		text += "   (" + size_text(e->size) + ")";
+	gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
+	if (mFont && mFont->GetResource())
+		gr_textEx_scaleW(x, middle, text.c_str(), mFont->GetResource(), mRenderX + mRenderW - x, TEXT_ONLY_RIGHT, 0);
+}
+
+void GUIFmList::SelectEntry(size_t index)
+{
+	if (index < UpRows()) {
+		size_t slash = FmSel_Dir().find_last_of('/');
+		FmSel_Open(slash == 0 ? "/" : FmSel_Dir().substr(0, slash));
+		return;
+	}
+	index -= UpRows();
+	if (index >= FmSel_Entries().size())
+		return;
+	FmEntry& e = FmSel_Entries()[index];
+	// the box on the left marks, the rest of a folder row opens it
+	int box = mRenderX + (mChecked && mChecked->GetResource() ? mChecked->GetWidth() + 40 : 130);
+	if (e.dir && mTouchX > box) {
+		FmSel_Open(e.path);
+	} else {
+		e.marked = !e.marked;
+		marks_changed();
+		mUpdate = 1;
+	}
+}
+
+int GUIFmList::NotifyTouch(TOUCH_STATE state, int x, int y)
+{
+	if (state == TOUCH_START)
+		mTouchX = x;
+	return GUIScrollList::NotifyTouch(state, x, y);
 }
 
 int GUIFmList::Update(void)
@@ -370,12 +512,18 @@ int GUIFmList::Update(void)
 
 size_t GUIFmList::GetItemCount()
 {
+	if (mSelect)
+		return UpRows() + FmSel_Entries().size();
 	return visible_nodes().size();
 }
 
 // drawn like "tree": the branches are lines, so they fit any font and row height
 void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 {
+	if (mSelect) {
+		RenderEntry(index, yPos, selected);
+		return;
+	}
 	std::vector<size_t> vis = visible_nodes();
 	if (index >= vis.size())
 		return;
@@ -410,6 +558,10 @@ void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 
 void GUIFmList::NotifySelect(size_t index)
 {
+	if (mSelect) {
+		SelectEntry(index);
+		return;
+	}
 	std::vector<size_t> vis = visible_nodes();
 	if (index >= vis.size())
 		return;

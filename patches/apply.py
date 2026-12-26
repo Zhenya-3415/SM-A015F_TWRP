@@ -1263,6 +1263,16 @@ protected:
 	ImageResource* mFileIcon;
 	int mGeneration, mRevision;
 	COLOR mDirColor, mLineColor;
+public:
+	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
+protected:
+	size_t UpRows() const;
+	void RenderEntry(size_t index, int yPos, bool selected);
+	void SelectEntry(size_t index);
+	ImageResource* mChecked;
+	ImageResource* mUnchecked;
+	bool mSelect;
+	int mTouchX;
 };
 
 class GUIFmEditor : public GUIObject, public RenderObject, public ActionObject
@@ -1440,6 +1450,136 @@ for lang, label in (('en', 'Enable root access for adb'), ('ru', 'Включит
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace(
         '</resources>', f'\t<string name="adb_root_chk">{label}</string>\n\t</resources>'))
 
+# several files at once: mark them in one folder, then copy, move, delete or set permissions
+FMM_CPP = r"""
+static int fm_multi()
+{
+	const std::string op = DataManager::GetStrValue("tw_fm_multi_op");
+	const std::string dest = DataManager::GetStrValue("tw_file_location1");
+	mode_t mode = 0;
+	if (op == "chmod") {
+		const std::string oct = DataManager::GetStrValue("tw_perm_oct");
+		if (oct.size() < 3 || oct.size() > 4 || oct.find_first_not_of("01234567") != std::string::npos) {
+			gui_print("Нужно 3 или 4 цифры от 0 до 7\n");
+			return 1;
+		}
+		mode = strtol(oct.c_str(), NULL, 8);
+	}
+	int done = 0, skipped = 0;
+	bool failed = false;
+	for (const std::string& from : FmSel_Kept()) {
+		struct stat st;
+		// "/" and the folders directly in it are mount points
+		bool root = from.find_last_of('/') == 0;
+		if (lstat(from.c_str(), &st) != 0) {
+			skipped++;
+			continue;
+		}
+		int err = 0;
+		if (op == "copy" || op == "move") {
+			const std::string to = (dest == "/" ? "" : dest) + "/" + from.substr(from.find_last_of('/') + 1);
+			if ((op == "move" && root) || lstat(to.c_str(), &st) == 0
+					|| (dest + "/").compare(0, from.size() + 1, from + "/") == 0) {
+				gui_print("Пропущено: %s\n", from.c_str());
+				skipped++;
+				continue;
+			}
+			err = op == "copy" ? fm_run({"cp", "-a", "--", from, to}) : fm_run({"mv", "--", from, to});
+		} else if (op == "delete" || op == "chmod") {
+			if (root) {
+				gui_print("Пропущено: %s\n", from.c_str());
+				skipped++;
+				continue;
+			}
+			err = op == "delete" ? fm_run({"rm", "-rf", "--", from}) : fm_chmod(from, mode, false, false, true);
+		} else {
+			return 1;
+		}
+		if (err) {
+			gui_print("Ошибка: %s\n", from.c_str());
+			failed = true;
+		} else {
+			done++;
+		}
+	}
+	gui_print("Выполнено: %i, пропущено: %i\n", done, skipped);
+	return failed ? 1 : 0;
+}
+
+int GUIAction::fmmulti(std::string arg)
+{
+	if (arg == "open") {
+		FmSel_Open(DataManager::GetStrValue("tw_file_location1"));
+		gui_changePage("fm_multi");
+	} else if (arg == "all") {
+		FmSel_All(FmSel_Count() != FmSel_Entries().size());
+	} else if (arg == "reload") {
+		FmSel_Open(FmSel_Dir());
+		gui_changePage("fm_multi");
+	} else if (FmSel_Count() > 0) {
+		FmSel_Keep();
+		DataManager::SetValue("tw_fm_multi_op", arg);
+		DataManager::SetValue("tw_fm_multi_n", (int)FmSel_Kept().size());
+		if (arg.compare("delete") == 0) {
+			gui_changePage("fm_multi_delete");
+		} else if (arg == "chmod") {
+			DataManager::SetValue("tw_perm_oct", "");
+			gui_changePage("fm_multi_perms");
+		} else {
+			DataManager::SetValue("tw_file_location1", FmSel_Dir());
+			gui_changePage("fm_multi_dest");
+		}
+	}
+	return 0;
+}
+"""
+edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmmulti(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmmulti);'))
+edit('gui/action.cpp', sub1('int GUIAction::fmperms(', FMM_CPP.lstrip('\n') + '\nint GUIAction::fmperms('))
+edit('gui/action.cpp', sub1('if (arg == "delete") {', 'if (arg == "multi") {\n\t\tstatus = fm_multi();\n\t} else if (arg == "delete") {'))
+
+def multi_pages(s):
+    run = [('tw_back', 'fm_multi_back'), ('tw_action', 'fm'), ('tw_action_param', 'multi'), ('tw_action_text2', ''),
+           ('tw_has_action2', '0'), ('tw_has_cancel', '0')]
+    act = lambda title: ''.join(f'<action function="set">{k}={v}</action>' for k, v in
+                                run + [('tw_action_text1', title), ('tw_complete_text1', title)]) + '<action function="page">action_page</action>'
+    swipe = lambda title: f'<slider><text>{{@swipe_to_confirm=Swipe to Confirm}}</text><actions>{act(title)}</actions></slider>\n'
+    small = lambda label, x, y, arg, w='main_button_half_height': btn(label, x, y, [('fmmulti', arg)], w)
+    pages = ('<page name="fm_multi">\n' + head('{@fmx_multi=Select}', '%tw_fm_sel_dir%')
+             + '<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="900"/>'
+             + '<icon folder="folder" file="file"/><check on="checkbox_true" off="checkbox_false"/><data mode="select"/></fmlist>\n'
+             + '<text style="text_m"><placement x="%indent%" y="1180"/><text>{@fmx_marked=Marked}: %tw_fm_sel_n%</text></text>\n'
+             + small('{@fmx_copy=Copy}', '%indent%', '1250', 'copy') + small('{@fmx_move=Move}', '%center_x%', '1250', 'move')
+             + small('{@fmx_delete=Delete}', '%indent%', '1420', 'delete') + small('{@fmx_perms=Permissions}', '%center_x%', '1420', 'chmod')
+             + small('{@fmx_all=Mark all}', '%indent%', '1590', 'all')
+             + nav('filemanagerlist') + '</page>\n')
+    pages += ('<page name="fm_multi_dest">\n' + head('{@fmx_where=Where to?}', '%tw_file_location1%')
+              + '<fileselector style="fileselector"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1300"/>'
+              + '<text>%tw_file_location1%</text><filter folders="1" files="0"/><path name="tw_file_location1" default="/"/>'
+              + '<data name="tw_fm_dest"/><selection name="tw_fm_dest_sel"/></fileselector>\n'
+              + swipe('{@fmx_multi=Select}') + nav('fm_multi') + '</page>\n')
+    pages += ('<page name="fm_multi_delete">\n' + head('{@fmx_delete=Delete}', '{@fmx_marked=Marked}: %tw_fm_multi_n%')
+              + '<text style="text_m_fail"><placement x="%indent%" y="%row2_y%"/><text>{@fmx_forever=This cannot be undone!}</text></text>\n'
+              + swipe('{@fmx_delete=Delete}') + nav('fm_multi') + '</page>\n')
+    pages += ('<page name="fm_multi_perms">\n' + head('{@fmx_perms=Permissions}', '{@fmx_marked=Marked}: %tw_fm_multi_n%')
+              + caption('{@fmx_enter_perms=Enter permissions as digits, e.g. 755:}') + inp('tw_perm_oct', 4, '', '01234567')
+              + btn('{@fmx_apply=Apply}', '%center_x%', '780', [(k, v) for k, v in
+                    [('set', f'{a}={b}') for a, b in run + [('tw_action_text1', '{@fmx_perms=Permissions}'), ('tw_complete_text1', '{@fmx_perms=Permissions}')]] + [('page', 'action_page')]])
+              + '<template name="keyboardtemplate"/>\n' + nav('fm_multi') + '</page>\n')
+    # the folder is read again when coming back from an operation
+    pages += '<page name="fm_multi_back">\n<template name="page"/>\n<action><condition var1="tw_busy" var2="0"/><action function="fmmulti">reload</action></action>\n</page>\n'
+    i = s.index('<page name="filemanagerlist">')
+    j = s.index('<fileselector', i)
+    button = ('<button style="main_button_half_height"><placement x="%indent%" y="%row21a_y%"/>'
+              '<text>{@fmx_multi=Select}</text><action function="fmmulti">open</action></button>\n')
+    k = s.index('</page>', i)
+    # the list ends above the button
+    body = s[i:k].replace('h="%fileselector_filemanager_height%"', 'h="1150"')
+    assert body != s[i:k]
+    s = s[:i] + body + button + s[k:]
+    return s.replace('<page name="filemanagerlist">', pages + '\t\t<page name="filemanagerlist">', 1)
+edit('gui/theme/common/portrait.xml', multi_pages)
+
 # 20. Recovery lock, notifications and the torch
 import shutil
 for name in ('twlock.cpp', 'twlock.hpp'):
@@ -1471,7 +1611,7 @@ protected:
 	std::vector<LockKey> mKeys;
 	std::string mEntry, mFirst, mMessage, mShown;
 	int mMode, mStep, mType, mNewType, mShift, mPressed, mTouchX, mTouchY, mStartY;
-	bool mSymbols, mRedraw, mDrawing;
+	bool mSymbols, mRedraw, mDrawing, mDuress;
 };
 
 class GUIListBox : public GUIScrollList"""))
@@ -1493,6 +1633,69 @@ edit('gui/pages.cpp', sub1("""	ret = (mCurrentPage ? mCurrentPage->Update() : -1
 	if (ret == 1 && !mOverlays.empty())
 		return 2;
 """))
+
+# the duress code: destroy the encryption keys and /data, then switch the phone off
+WIPE_CPP = r"""
+// works on the block device itself, so it does not matter whether /data can be read
+static void destroy_device(const string& path)
+{
+	int fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		LOGINFO("wipe: cannot open %s\n", path.c_str());
+		return;
+	}
+	uint64_t size = 0;
+	if (ioctl(fd, BLKGETSIZE64, &size) == 0 && size > 0) {
+		uint64_t range[2] = {0, size};
+		if (ioctl(fd, BLKSECDISCARD, &range) != 0 && ioctl(fd, BLKDISCARD, &range) != 0)
+			LOGINFO("wipe: discard is not supported\n");
+		// superblocks at the start and an encryption footer at the end are overwritten as well
+		std::vector<char> zero(1 << 20, 0);
+		const uint64_t head = std::min<uint64_t>(size, 64ULL << 20), tail = std::min<uint64_t>(size, 16ULL << 20);
+		for (uint64_t at = 0; at < head; at += zero.size())
+			if (pwrite(fd, zero.data(), std::min<uint64_t>(zero.size(), head - at), at) <= 0)
+				break;
+		for (uint64_t at = size - tail; at < size; at += zero.size())
+			if (pwrite(fd, zero.data(), std::min<uint64_t>(zero.size(), size - at), at) <= 0)
+				break;
+		fsync(fd);
+	}
+	close(fd);
+}
+
+void Lock_Wipe()
+{
+	TWPartitionManager& pm = PartitionManager;
+	pm.Panic_Wipe();
+	sync();
+	reboot(RB_POWER_OFF);
+}
+
+void TWPartitionManager::Panic_Wipe()
+{
+	Disable_MTP();
+	// the keys first: they are small and gone in a moment
+	TWPartition* metadata = Find_Partition_By_Path("/metadata");
+	if (metadata != NULL)
+		metadata->Mount(false);
+	Mount_By_Path("/data", false);
+	TWFunc::Exec_Cmd("rm -rf /metadata/vold /data/unencrypted /data/misc/vold", false);
+	sync();
+	TWPartition* data = Find_Partition_By_Path("/data");
+	if (data == NULL)
+		return;
+	if (!data->UnMount(false))
+		umount2("/data", MNT_DETACH);
+	destroy_device(data->Primary_Block_Device);
+	// an empty file system, so that the phone can start again
+	Format_Data();
+}
+"""
+edit('partitions.hpp', sub1('	int Format_Data();', '	void Panic_Wipe();                                                        // the duress code of the recovery lock\n	int Format_Data();'))
+def wipe_code(s):
+    head = '#include <linux/fs.h>\n#include <sys/ioctl.h>\n#include <sys/mount.h>\n#include <sys/reboot.h>\n#include <algorithm>\n#include <vector>\n#include "gui/twlock.hpp"\n'
+    return head + s + WIPE_CPP
+edit('partitionmanager.cpp', wipe_code)
 
 def lock_blank(s):
     assert s.count('PageManager::ChangeOverlay("lock");') == 2
@@ -1802,6 +2005,8 @@ for lang, col in (('ru', 1), ('en', 2)):
              ('st_internal', 'Внутреннее хранилище', 'Internal storage'), ('st_sd', 'SD-карта', 'SD card'),
              ('st_no_card', 'Не вставлена', 'Not inserted'),
              ('lock_btn', 'Блокировка', 'Screen lock'),
+             ('fmx_multi', 'Выделить', 'Select'), ('fmx_move', 'Переместить', 'Move'),
+             ('fmx_marked', 'Отмечено', 'Marked'), ('fmx_all', 'Отметить всё', 'Mark all'), ('fmx_where', 'Куда?', 'Where to?'),
              ('reload_note1', 'Заново загружает оформление TWRP.', 'Loads the look of TWRP again.'),
              ('reload_note2', 'Своя тема TWRP/theme/ui.zip, если есть,', 'Your own theme TWRP/theme/ui.zip if it'),
              ('reload_note3', 'загрузится вместо встроенной.', 'exists, otherwise the built-in one.'),
