@@ -56,7 +56,49 @@ def paint(source, target, color):
     flat.putalpha(im.getchannel('A'))
     flat.save(os.path.join(out, target + '.png'))
 
-paint('tab_3', 'tab_3', look['CARD'])
+# rounded controls: the swipe, the progress bar, the handle of the value sliders, Enter
+def shapes(name, size, draw_on, scale=4):
+    im = Image.new('RGBA', (size[0] * scale, size[1] * scale))
+    d = ImageDraw.Draw(im)
+    box = lambda b, r, fill: d.rounded_rectangle([v * scale for v in b], r * scale, fill=fill)
+    line = lambda pts, fill, w: d.line([(x * scale, y * scale) for x, y in pts], fill=fill, width=w * scale, joint='curve')
+    draw_on(box, line)
+    im.resize(size, Image.LANCZOS).save(os.path.join(out, name + '.png'))
+
+def card_size(source):
+    return Image.open(os.path.join(images, source + '.png')).size
+
+dark = look['BACKGROUND']
+# rows that open something end in an arrow, not in the handle of a slider
+shapes('list_arrow', (72, 96), lambda box, line: line([(28, 32), (44, 48), (28, 64)], look['MUTED'], 7))
+shapes('slider', (936, 192), lambda box, line: box((0, 32, 936, 160), 64, look['CARD']))
+shapes('progress_empty', card_size('progress_empty'), lambda box, line: box((0, 8, 1008, 56), 24, look['CARD']))
+for name in ('tab_3', 'tab_4'):
+    w, h = card_size(name)
+    shapes(name, (w, h), lambda box, line, w=w, h=h: box((0, h // 2 - 36, w, h // 2 + 36), 24, look['CARD']))
+for key, color in colors.items():
+    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    # the part of the track already passed glows in the accent colour
+    shapes(f'slider_used_{key}', (936, 192), lambda box, line: box((0, 32, 936, 160), 64, rgb + (70,)))
+
+    def knob(box, line):
+        box((8, 40, 280, 152), 56, color)
+        for x in (104, 144):
+            line([(x, 72), (x + 24, 96), (x, 120)], dark, 12)
+    shapes(f'slider_touch_{key}', (288, 192), knob)
+    shapes(f'progress_fill_{key}', (1008, 64), lambda box, line: box((0, 8, 1008, 56), 24, color))
+    shapes(f'handle_{key}', (72, 108), lambda box, line: box((8, 18, 64, 90), 24, color))
+
+    def enter(box, line):
+        box((13, 13, 149, 148), 36, color)
+        line([(56, 82), (74, 100), (108, 64)], dark, 10)
+    shapes(f'enter_{key}', (162, 161), enter)
+
+    def fab(box, line):
+        box((24, 12, 192, 180), 48, color)
+        line([(70, 98), (96, 124), (148, 70)], dark, 14)
+    shapes(f'fab_selectfolder_{key}', (216, 192), fab)
+
 paint('file', 'file', look['MUTED'])
 for key, color in colors.items():
     paint('folder', f'folder_{key}', color)

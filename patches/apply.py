@@ -1354,7 +1354,7 @@ def editor_pages():
            + nav('fm_search') + '</page>\n')
     out += ('<page name="fm_editor">\n' + head('%tw_fm_msg%', '%tw_fm_open%')
             + '<fmeditor><placement x="0" y="%row1_y%" w="1080" h="1520"/><font resource="fixed"/><keyfont resource="font_m"/>'
-            + '<color text="%text_color%" background="%background_color%" key="#404040" accent="%accent_color%"/></fmeditor>\n'
+            + '<color text="%text_color%" background="%background_color%" key="#191B1F" accent="%accent_color%"/></fmeditor>\n'
             + keys('close') + '</page>\n')
     out += ('<page name="fm_unsaved">\n' + head(FM, '{@fmx_unsaved=There are unsaved changes}')
             + act('{@fmx_save=Save}', '%indent%', '%row8_y%', 'savequit') + act('{@fmx_discard=Do not save}', '%center_x%', '%row8_y%', 'discard')
@@ -1490,7 +1490,8 @@ def main_page(s):
     page = page.replace(old, '<text>TWRP</text>')
     page = re.sub(r'<text style="text_l">(\s*<placement[^>]*/>\s*<text>TWRP</text>)',
                   r'<text color="%accent_color%"><font resource="font_l"/>\1', page)
-    page = page.replace('<template name="page"/>', '<template name="page"/>\n' + card, 1)
+    # the card already shows the battery, so this screen gets a status bar without it
+    page = page.replace('<template name="page"/>', '<template name="page_main"/>\n' + card, 1)
     return s[:i] + page + s[j:]
 edit('gui/theme/common/portrait.xml', main_page)
 
@@ -1531,7 +1532,7 @@ for f in os.listdir(theme_src):
     shutil.copy(f'{theme_src}/{f}', f'{images}/{f}')
 
 def resources(s):
-    for name in look['TINTED'] + [look['ANIMATION']]:
+    for name in look['TINTED'] + look['DRAWN'] + [look['ANIMATION']]:
         s, n = re.subn(rf'filename="{name}"', f'filename="{name}_{{pal}}"', s)
         assert n, name
     lines = ''
@@ -1565,6 +1566,49 @@ def resources(s):
     return s.replace('#0090CA80', '#FFFFFF40')
 edit('gui/theme/portrait_hdpi/ui.xml', resources)
 
+def main_status_bar(s):
+    m = re.search(r'<template name="page">.*?</template>', s, re.S)
+    copy, n = m.group(0), 0
+    for text in re.findall(r'<text\b[^>]*>(?:(?!<text\b).)*?<text>\{@battery_pct=[^<]*</text>\s*</text>', copy, re.S):
+        copy = copy.replace(text, '')
+        n += 1
+    assert n == 2, n
+    copy = copy.replace('<template name="page">', '<template name="page_main">')
+    return s[:m.end()] + '\n\n\t\t' + copy + s[m.end():]
+edit('gui/theme/portrait_hdpi/ui.xml', main_status_bar)
+
+# the swipe caption is centred in the part of the track the knob does not cover
+edit('gui/slider.cpp', sub1('//LOGINFO("mRenderW: %i mTouchW: %i\\n", mRenderW, mTouchW);',
+	'if (sSliderLabel && sTouch && sTouch->GetResource()) {\n'
+	'\t\tint w, h;\n'
+	'\t\tsSliderLabel->GetCurrentBounds(w, h);\n'
+	'\t\tsSliderLabel->SetRenderPos(mRenderX + (mRenderW + sTouchW) / 2, mRenderY + (mRenderH - h) / 2);\n'
+	'\t\tsSliderLabel->SetMaxWidth(mRenderW - sTouchW);\n'
+	'\t}'))
+
+def list_arrows(s):
+    s, n = re.subn(r'(<style name="advanced_listbox">.*?<icon )selected="handle" unselected="handle"',
+                   r'\1selected="list_arrow" unselected="list_arrow"', s, flags=re.S)
+    assert n == 1
+    return s
+
+def sd_warning(s):
+    for name, old, new in (('part_sd_lose', '%row18_y%', '%row19_y%'), ('part_sd_undo', '%row19_y%', '%row20_y%')):
+        s, n = re.subn(r'<placement x="%center_x%" y="' + old + r'" placement="5"/>(\s*<text>\{@' + name + ')',
+                       '<placement x="%center_x%" y="' + new + r'" placement="5"/>\1', s)
+        assert n == 1, name
+    return s
+
+def arrow_resource(s):
+    return sub1('<image name="status_card1"', '<image name="list_arrow" filename="list_arrow"/>\n\t\t<image name="status_card1"')(s)
+
+edit('gui/theme/common/portrait.xml', lambda s: sd_warning(list_arrows(s)))
+edit('gui/theme/portrait_hdpi/ui.xml', arrow_resource)
+
+# while the knob is being dragged the caption would run into it, so it is not drawn
+edit('gui/slider.cpp', sub1('if (sSliderLabel) {\n\t\tint ret = sSliderLabel->Render();',
+	'if (sSliderLabel && sCurTouchX <= mRenderX) {\n\t\tint ret = sSliderLabel->Render();'))
+
 # tabs: cards instead of accent bars
 def tabs(s):
     def one(m):
@@ -1575,16 +1619,18 @@ def tabs(s):
 edit('gui/theme/portrait_hdpi/ui.xml', tabs)
 
 for lang, col in (('ru', 1), ('en', 2)):
-    words = [('palette_btn', 'Цвета', 'Colours'), ('st_battery', 'Заряд', 'Battery'),
+    words = [('palette_btn', 'Цвета', 'Colours'), ('st_battery', 'Уровень батареи', 'Battery level'),
              ('st_internal', 'Внутреннее хранилище', 'Internal storage'), ('st_sd', 'SD-карта', 'SD card'),
-             ('st_data', 'Data', 'Data'), ('st_locked', 'Зашифрована', 'Encrypted'),
-             ('st_open', 'Расшифрована', 'Decrypted'), ('st_plain', 'Не зашифрована', 'Not encrypted')]
+             ('st_data', 'Раздел /data', '/data partition'), ('st_locked', 'Зашифрован', 'Encrypted'),
+             ('st_open', 'Расшифрован', 'Decrypted'), ('st_plain', 'Не зашифрован', 'Not encrypted')]
     words += [(f'pal_{k}', v[1], v[2]) for k, v in palettes.items()]
     extra = ''.join(f'\t<string name="{w[0]}">{w[col]}</string>\n' for w in words)
     if lang == 'ru':
         def short(s):
-            s, n = re.subn(r'(<string name="backup_btn">)[^<]*(</string>)', r'\1Бэкап\2', s)
-            assert n == 1
+            for key, text in (('backup_btn', 'Бэкап'), ('decrypt_users', 'Пользователи'),
+                              ('fm_open_terminal_btn', 'Терминал здесь'), ('change_fs_btn', 'Файловая система')):
+                s, n = re.subn(rf'(<string name="{key}">)[^<]*(</string>)', rf'\g<1>{text}\g<2>', s)
+                assert n == 1, key
             return s
         edit('gui/theme/common/languages/ru.xml', short)
     edit(f'gui/theme/common/languages/{lang}.xml', lambda s: s.replace('</resources>', extra + '\t</resources>'))
@@ -1708,14 +1754,19 @@ edit('gui/button.cpp', sub1('int GUIButton::Render(void)\n{', '''void GUIButton:
 		mIconY = mRenderY + 56;
 		textX = mIconX + tw / 2;
 		textY = mRenderY + mRenderH - 58 - th / 2;
-	} else {
+	} else if (tw <= mRenderW - 2 * margin - mIconW - gap) {
 		maxWidth = mRenderW - 2 * margin - mIconW - gap;
-		if (tw > maxWidth)
-			tw = maxWidth;
 		mIconX = mRenderX + (mRenderW - (mIconW + gap + tw)) / 2;
 		mIconY = mRenderY + (mRenderH - mIconH) / 2;
 		textX = mIconX + mIconW + gap + tw / 2;
 		textY = mRenderY + mRenderH / 2;
+	} else {
+		// too long to stand beside the icon: put it underneath
+		maxWidth = mRenderW - 2 * 44;
+		mIconX = mRenderX + (mRenderW - mIconW) / 2;
+		mIconY = mRenderY + 42;
+		textX = mRenderX + mRenderW / 2;
+		textY = mRenderY + 128;
 	}
 	mTextX = textX;
 	mTextY = textY;
