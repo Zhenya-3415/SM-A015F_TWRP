@@ -21,16 +21,16 @@ def card(name, size, box, border=None, scale=4):
                                          outline=border, width=4 * scale if border else 0)
     im.resize(size, Image.LANCZOS).save(os.path.join(out, name + '.png'))
 
-card('main_button', (504, 288), (36, 32, 468, 256))
-card('main_button_half_height', (504, 192), (36, 32, 468, 160))
-card('main_button_half_height_full_width', (1008, 192), (36, 32, 972, 160))
+card('main_button', (504, 288), (12, 12, 492, 276))
+card('main_button_half_height', (504, 192), (12, 12, 492, 180))
+card('main_button_half_height_full_width', (1008, 192), (12, 12, 996, 180))
 # the state of the phone: two rows of blocks, the lower one split only when there is an SD card
 for name, split in (('status_card2', True),):
     scale = 4
     im = Image.new('RGBA', (1008 * scale, 272 * scale))
     draw = ImageDraw.Draw(im)
-    draw.rounded_rectangle([36 * scale, 0, 972 * scale, 272 * scale - 1], 36 * scale, fill=look['CARD'])
-    lines = [(76, 135, 932, 137), (503, 24, 505, 112)] + ([(503, 160, 505, 248)] if split else [])
+    draw.rounded_rectangle([12 * scale, 0, 996 * scale, 272 * scale - 1], 36 * scale, fill=look['CARD'])
+    lines = [(52, 135, 956, 137), (503, 24, 505, 112)] + ([(503, 160, 505, 248)] if split else [])
     for x1, y1, x2, y2 in lines:
         draw.rectangle([x1 * scale, y1 * scale, x2 * scale - 1, y2 * scale - 1], fill=look['DIVIDER'])
     im.resize((1008, 272), Image.LANCZOS).save(os.path.join(out, name + '.png'))

@@ -1858,12 +1858,12 @@ def multi_pages(s):
     swipe = lambda title: f'<slider><text>{{@swipe_to_confirm=Swipe to Confirm}}</text><actions>{act(title)}</actions></slider>\n'
     small = lambda label, x, y, arg, w='main_button_half_height': btn(label, x, y, [('fmmulti', arg)], w)
     pages = ('<page name="fm_multi">\n' + head('{@fmx_multi=Select}', '%tw_fm_sel_dir%')
-             + '<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="900"/>'
+             + '<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="860"/>'
              + '<icon folder="folder" file="file"/><check on="checkbox_true" off="checkbox_false"/><data mode="select"/></fmlist>\n'
-             + '<text style="text_m"><placement x="%indent%" y="1180"/><text>{@fmx_marked=Marked}: %tw_fm_sel_n%</text></text>\n'
-             + small('{@fmx_copy=Copy}', '%indent%', '1250', 'copy') + small('{@fmx_move=Move}', '%center_x%', '1250', 'move')
-             + small('{@fmx_delete=Delete}', '%indent%', '1420', 'delete') + small('{@fmx_perms=Permissions}', '%center_x%', '1420', 'chmod')
-             + small('{@fmx_all=Mark all}', '%indent%', '1590', 'all')
+             + '<text style="text_m"><placement x="%indent%" y="1134"/><text>{@fmx_marked=Marked}: %tw_fm_sel_n%</text></text>\n'
+             + small('{@fmx_copy=Copy}', '%indent%', '1192', 'copy') + small('{@fmx_move=Move}', '%center_x%', '1192', 'move')
+             + small('{@fmx_delete=Delete}', '%indent%', '1384', 'delete') + small('{@fmx_perms=Permissions}', '%center_x%', '1384', 'chmod')
+             + small('{@fmx_all=Mark all}', '%indent%', '1576', 'all')
              + nav('filemanagerlist') + '</page>\n')
     pages += ('<page name="fm_multi_dest">\n' + head('{@fmx_where=Where to?}', '%tw_file_location1%')
               + '<fileselector style="fileselector"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1300"/>'
@@ -2154,7 +2154,7 @@ def main_page(s):
     i = s.index('<page name="main2">')
     j = s.index('</page>', i)
     page = s[i:j]
-    for old, new in (('%row2a_y%', '552'), ('%row8_y%', '808'), ('%row13a_y%', '1064'), ('%row19_y%', '1320')):
+    for old, new in (('%row2a_y%', '556'), ('%row8_y%', '844'), ('%row13a_y%', '1132'), ('%row19_y%', '1420')):
         assert page.count(f'y="{old}"') == 2, old
         page = page.replace(f'y="{old}"', f'y="{new}"')
 
@@ -2187,6 +2187,18 @@ def main_page(s):
     page = page.replace('<template name="page"/>', '<template name="page_main"/>\n' + card, 1)
     return s[:i] + page + s[j:]
 edit('gui/theme/common/portrait.xml', main_page)
+
+# tiles stand one under another with the same small gap that separates the two columns
+def compact(page_name, moves):
+    def change(s):
+        i = s.index(f'<page name="{page_name}">')
+        j = s.index('</page>', i)
+        page = s[i:j]
+        for old, new in moves:
+            assert f'y="{old}"' in page, (page_name, old)
+            page = page.replace(f'y="{old}"', f'y="{new}"')
+        return s[:i] + page + s[j:]
+    edit('gui/theme/common/portrait.xml', change)
 
 # Settings: choice of the accent colour
 def palette_pages(s):
@@ -2331,7 +2343,8 @@ for lang, col in (('ru', 1), ('en', 2)):
     if lang == 'ru':
         def short(s):
             for key, text in (('backup_btn', 'Бэкап'), ('decrypt_users', 'Пользователи'),
-                              ('fm_open_terminal_btn', 'Терминал здесь'), ('change_fs_btn', 'Файловая система')):
+                              ('fm_open_terminal_btn', 'Терминал здесь'), ('change_fs_btn', 'Файловая система'),
+                              ('repair_btn', 'Починить ФС')):
                 s, n = re.subn(rf'(<string name="{key}">)[^<]*(</string>)', rf'\g<1>{text}\g<2>', s)
                 assert n == 1, key
             return s
@@ -2503,7 +2516,7 @@ edit('gui/button.cpp', sub1('int GUIButton::Render(void)\n{', '''void GUIButton:
 	if (!mButtonIcon || !mButtonIcon->GetResource() || !mButtonLabel || TextPlacement == TEXT_ONLY_RIGHT)
 		return;
 
-	const int gap = 16, margin = 48;
+	const int gap = 16, margin = 28;
 	int tw = 0, th = 0;
 	mButtonLabel->GetCurrentBounds(tw, th);
 	int textX, textY, maxWidth;
@@ -2575,6 +2588,9 @@ def translate(s):
         first = s.index('#include')
         s = s[:first] + '#include "gui/gui.hpp"\n' + s[first:]
     return s
+
+compact('reboot', (('%row8_y%', '640'), ('%row13a_y%', '928'), ('%row18a_y%', '1216'), ('%row17_y%', '1524'), ('%row19_y%', '1580')))
+compact('advanced', (('%row8_y%', '640'), ('%row13a_y%', '928'), ('%row17_y%', '1144')))
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
