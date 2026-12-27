@@ -1,4 +1,4 @@
-// File manager: search tree and text editor, shown as native TWRP scroll lists
+// File manager: search tree and file marking, shown as native TWRP scroll lists
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -32,15 +32,8 @@ std::vector<Node> tree;
 std::vector<FmEntry> entries;
 std::vector<std::string> kept;
 std::string folder = "/";
-std::vector<std::string> lines;
-std::string file_path, load_error;
-bool dirty = false, crlf = false, final_newline = true, ready = false, was_empty = false;
-int text_generation = 0;
 int generation = 0;   // new content: lists scroll back to the top
 int revision = 0;     // changed content: lists redraw
-
-const size_t MAX_SIZE = 256 * 1024;
-const size_t MAX_LINES = 4000;
 
 std::vector<size_t> visible_nodes()
 {
@@ -51,38 +44,6 @@ std::vector<size_t> visible_nodes()
 			continue;
 		hidden_below = tree[i].dir && !tree[i].open ? tree[i].depth : -1;
 		out.push_back(i);
-	}
-	return out;
-}
-
-std::string pretty_json(const std::string& in)
-{
-	std::string out;
-	int depth = 0;
-	bool quoted = false;
-	for (size_t i = 0; i < in.size(); i++) {
-		char c = in[i];
-		if (quoted) {
-			out += c;
-			if (c == '\\' && i + 1 < in.size())
-				out += in[++i];
-			else if (c == '"')
-				quoted = false;
-			continue;
-		}
-		if (isspace((unsigned char)c))
-			continue;
-		if (c == '"')
-			quoted = true;
-		if (c == '}' || c == ']')
-			out += "\n" + std::string(2 * (depth > 0 ? --depth : 0), ' ');
-		out += c;
-		if (c == '{' || c == '[')
-			out += "\n" + std::string(2 * ++depth, ' ');
-		else if (c == ',')
-			out += "\n" + std::string(2 * depth, ' ');
-		else if (c == ':')
-			out += ' ';
 	}
 	return out;
 }
@@ -253,136 +214,6 @@ void FmSel_Keep()
 }
 
 const std::vector<std::string>& FmSel_Kept() { return kept; }
-
-bool FmText_Load(const std::string& path)
-{
-	lines.clear();
-	file_path = path;
-	load_error.clear();
-	dirty = crlf = ready = false;
-	final_newline = true;
-	text_generation++;
-
-	struct stat st;
-	if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
-		load_error = "Это не файл";
-		return false;
-	}
-	std::string data;
-	FILE* f = fopen(path.c_str(), "rb");
-	if (f == NULL) {
-		load_error = std::string("Не открывается: ") + strerror(errno);
-		return false;
-	}
-	char buf[4096];
-	size_t n;
-	while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && data.size() <= MAX_SIZE)
-		data.append(buf, n);
-	bool failed = ferror(f) != 0;
-	fclose(f);
-	if (failed)
-		load_error = "Ошибка чтения";
-	else if (data.size() > MAX_SIZE)
-		load_error = "Файл больше 256 КБ";
-	else if (data.find('\0') != std::string::npos)
-		load_error = "Это не текстовый файл";
-	if (!load_error.empty())
-		return false;
-
-	// one long line of JSON is unreadable: show (and save) it formatted
-	size_t first = data.find_first_not_of(" \t\r\n");
-	if (first != std::string::npos && (data[first] == '{' || data[first] == '[')
-			&& std::count(data.begin(), data.end(), '\n') <= 1)
-		data = pretty_json(data) + "\n";
-
-	was_empty = data.empty();
-	final_newline = data.empty() || data[data.size() - 1] == '\n';
-	size_t newlines = std::count(data.begin(), data.end(), '\n'), pairs = 0;
-	for (size_t p = data.find("\r\n"); p != std::string::npos; p = data.find("\r\n", p + 2))
-		pairs++;
-	crlf = newlines > 0 && pairs == newlines;
-	for (size_t start = 0; start < data.size();) {
-		size_t end = data.find('\n', start);
-		if (end == std::string::npos)
-			end = data.size();
-		std::string line = data.substr(start, end - start);
-		if (crlf && !line.empty() && line[line.size() - 1] == '\r')
-			line.erase(line.size() - 1);
-		lines.push_back(line);
-		start = end + 1;
-	}
-	if (lines.size() > MAX_LINES) {
-		lines.clear();
-		load_error = "В файле больше 4000 строк";
-		return false;
-	}
-	ready = true;
-	return true;
-}
-
-const std::string& FmText_Error() { return load_error; }
-bool FmText_Dirty() { return dirty; }
-bool FmText_Ready() { return ready; }
-
-std::vector<std::string>& FmText_Lines() { return lines; }
-void FmText_Changed() { dirty = true; }
-int FmText_Generation() { return text_generation; }
-
-// Written to a temporary file first, so a failure never leaves a half-written original
-bool FmText_Save()
-{
-	load_error.clear();
-	if (!ready)
-		return false;
-	std::string data;
-	// an empty file left empty stays empty
-	bool keep_empty = was_empty && lines.size() == 1 && lines[0].empty();
-	for (size_t i = 0; i < lines.size() && !keep_empty; i++) {
-		data += lines[i];
-		if (i + 1 < lines.size() || final_newline)
-			data += crlf ? "\r\n" : "\n";
-	}
-	char* real = realpath(file_path.c_str(), NULL);
-	std::string target = real ? real : file_path;
-	free(real);
-	struct stat st;
-	if (stat(target.c_str(), &st) != 0) {
-		load_error = std::string("Не сохранено: ") + strerror(errno);
-		return false;
-	}
-	std::string tmp = target + ".twrp_tmp";
-	int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	bool ok = fd >= 0;
-	for (size_t done = 0; ok && done < data.size();) {
-		ssize_t n = write(fd, data.data() + done, data.size() - done);
-		ok = n > 0;
-		if (ok)
-			done += n;
-	}
-	if (ok) {
-		// FAT has no owners or modes, so these two may fail there
-		if (fchown(fd, st.st_uid, st.st_gid) != 0 || fchmod(fd, st.st_mode & 07777) != 0)
-			LOGINFO("fmlist: owner or mode not kept for %s\n", target.c_str());
-		char context[256];
-		ssize_t len = getxattr(target.c_str(), "security.selinux", context, sizeof(context));
-		if (len > 0)
-			fsetxattr(fd, "security.selinux", context, len, 0);
-		ok = fsync(fd) == 0;
-	}
-	if (fd >= 0 && close(fd) != 0)
-		ok = false;
-	if (ok)
-		ok = rename(tmp.c_str(), target.c_str()) == 0;
-	if (!ok) {
-		load_error = std::string("Не сохранено: ") + strerror(errno);
-		unlink(tmp.c_str());
-		return false;
-	}
-	dirty = false;
-	return true;
-}
-
-// ---------------------------------------------------------------- widget
 
 GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 {
@@ -573,8 +404,6 @@ void GUIFmList::NotifySelect(size_t index)
 	} else {
 		DataManager::SetValue("tw_fm_open", n.path);
 		DataManager::SetValue("tw_fm_return", "fm_results");
-		FmText_Load(n.path);
-		DataManager::SetValue("tw_fm_msg", FmText_Error());
-		gui_changePage("fm_editor");
+		Fm_Nano(n.path, "fm_results");
 	}
 }

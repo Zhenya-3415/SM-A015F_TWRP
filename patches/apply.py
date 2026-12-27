@@ -1244,11 +1244,170 @@ edit('gui/theme/common/portrait.xml', fs_columns)
 edit('data.cpp', sub1('mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");', 'mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");\n\tmData.SetValue("tw_sd_p1_fs", "vfat");'))
 edit('gui/action.cpp', lambda s: '#include <algorithm>\n' + s)
 
-# 19. Search tree and text editor as native TWRP lists
+# 19a. The terminal learns what nano needs: a screen that scrolls, inserted and deleted
+# lines, and a way to know whether the shell is free before typing a command into it
+def terminal_vt(s):
+    s = sub1('#include <sys/wait.h>', '#include <sys/wait.h>\n#include <dirent.h>')(s)
+    s = sub1('	void resize(int xChars, int yChars, int w, int h)', r"""	// is the shell waiting for a command: no child of it is in the foreground
+	bool idle() const
+	{
+		if (!started())
+			return true;
+		pid_t front = tcgetpgrp(fdMaster);
+		DIR* proc = opendir("/proc");
+		if (proc == NULL)
+			return true;
+		bool free = true;
+		for (struct dirent* e = readdir(proc); e != NULL && free; e = readdir(proc)) {
+			char name[64], line[512];
+			snprintf(name, sizeof(name), "/proc/%d/stat", atoi(e->d_name));
+			FILE* f = fopen(name, "r");
+			if (f == NULL)
+				continue;
+			size_t n = fread(line, 1, sizeof(line) - 1, f);
+			fclose(f);
+			line[n] = 0;
+			const char* rest = strrchr(line, ')');
+			char state;
+			int parent, group;
+			if (rest && sscanf(rest + 1, " %c %d %d", &state, &parent, &group) == 3)
+				free = !(parent == pid && state != 'Z' && group == front);
+		}
+		closedir(proc);
+		return free;
+	}
+
+	void resize(int xChars, int yChars, int w, int h)""")(s)
+    s = sub1("""		width = xChars;
+		height = yChars;
+""", """		width = xChars;
+		height = max(yChars, 1);
+		// the screen is the last rows of the buffer and always holds the cursor
+		top = min(top, max((int)lines.size() - height, 0));
+		if (cursorY >= top + height)
+			top = cursorY - height + 1;
+		++updateCounter;
+""")(s)
+    s = sub1("""		cursorX = cursorY = 0;
+		lines.clear();""", """		cursorX = cursorY = top = 0;
+		lines.clear();""")(s)
+    s = sub1("""			lines.push_back(Line());
+		++updateCounter;""", """			lines.push_back(Line());
+		if (cursorY >= top + height)
+			top = cursorY - height + 1;
+		++updateCounter;""")(s)
+    s = sub1('void up(int n = 1) { setY(cursorY - n); }', 'void up(int n = 1) { setY(max(cursorY - n, top)); }')(s)
+    s = sub1("""				// TODO: consider scrollback area
+				setY(parseArg(ctlseq, 1)-1);
+				setX(parseArg(ctlseq, 1)-1);
+				break;""", """			{
+				int row = min(max(parseArg(ctlseq, 1), 1), height);
+				setY(top + row - 1);
+				setX(parseArg(ctlseq, 1)-1);
+				break;
+			}
+			case 'd': // VPA - line position absolute
+				setY(top + min(max(parseArg(ctlseq, 1), 1), height) - 1);
+				break;
+			case 'L': // IL - insert lines
+				shiftLines(min(max(parseArg(ctlseq, 1), 1), height), true);
+				break;
+			case 'M': // DL - delete lines
+				shiftLines(min(max(parseArg(ctlseq, 1), 1), height), false);
+				break;""")(s)
+    s = sub1('	void packLine()', """	// lines at and below the cursor move within the screen
+	void shiftLines(int n, bool insert)
+	{
+		packLine();
+		size_t end = top + height;
+		while (n--) {
+			if (insert) {
+				lines.insert(lines.begin() + cursorY, Line());
+				if (lines.size() > end)
+					lines.erase(lines.begin() + end);
+			} else {
+				bool full = lines.size() >= end;
+				lines.erase(lines.begin() + cursorY);
+				if (full)
+					lines.insert(lines.begin() + end - 1, Line());
+				if (lines.size() <= (size_t)cursorY)
+					lines.push_back(Line());
+			}
+		}
+		unpackLine(cursorY);
+		++updateCounter;
+	}
+
+	void packLine()""")(s)
+    s = sub1('	bool inputKey(int key)', """	// types a command; false if a program is running and would get the text instead
+	bool run(const std::string& command)
+	{
+		initPty();
+		if (!pty.idle())
+			return false;
+		std::string line = "\\x15" + command + "\\r";   // Ctrl+U drops a half-typed command
+		pty.write(line.data(), line.size());
+		return true;
+	}
+
+	int getTop() const { return top; }
+
+	bool inputKey(int key)""")(s)
+    s = sub1('int width, height; // window size in chars', 'int width, height; // window size in chars\n	int top; // buffer line shown in the first row of the window')(s)
+    s = sub1('		SetVisibleListLocation(engine->getCursorY());', """		firstDisplayedItem = engine->getTop();
+		y_offset = 0;
+		scrollingSpeed = 0;
+		mUpdate = 1;""")(s)
+    return sub1('bool GUITerminal::status()', """bool GUITerminal::Run(const std::string& command)
+{
+	return engine->run(command);
+}
+
+bool GUITerminal::status()""")(s)
+edit('gui/terminal.cpp', terminal_vt)
+edit('gui/objects.hpp', sub1('	bool status();\n	void stop();', '	bool status();\n	void stop();\n	bool Run(const std::string& command);'))
+
+# commands typed by TWRP itself must not land inside a running program
+def change_terminal(s):
+    i = s.index('int GUIAction::changeterminal(std::string arg) {')
+    j = s.index('gui_changePage("terminalcommand");', i)
+    body = s[i:j]
+    for loop in ("""		cmd = "cd /";
+		for (uint8_t iter = 0; iter < cmd.size(); iter++)
+			term->NotifyCharInput(cmd.at(iter));
+		term->NotifyCharInput(13);
+""",):
+        assert loop in body
+        body = body.replace(loop, '		if (term != NULL)\n			term->Run("cd /");\n')
+    loop = """			for (uint8_t iter = 0; iter < cmd.size(); iter++)
+				term->NotifyCharInput(cmd.at(iter));
+			term->NotifyCharInput(13);
+"""
+    assert loop in body
+    body = body.replace(loop, '			term->Run(cmd);\n')
+    return s[:i] + body + s[j:]
+edit('gui/action.cpp', change_terminal)
+
+# the terminal's back button returns to where it was opened from
+def terminal_page(s):
+    i = s.index('<page name="terminalcommand">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    old = '<action function="page">advanced</action>'
+    assert old in page
+    page = page.replace(old, '<action function="page">%tw_term_back%</action>\n					<action function="set">tw_term_back=advanced</action>')
+    home = '<action function="page">main</action>'
+    assert home in page
+    page = page.replace(home, '<action function="set">tw_term_back=advanced</action>\n					' + home)
+    return s[:i] + page + s[j:]
+edit('gui/theme/common/portrait.xml', terminal_page)
+edit('data.cpp', sub1('mData.SetValue("tw_sd_p1_fs", "vfat");', 'mData.SetValue("tw_sd_p1_fs", "vfat");\n	mData.SetValue("tw_term_back", "advanced");'))
+
+# 19. Search tree as a native TWRP list; files are edited with nano
 import shutil
-for name in ('fmlist.cpp', 'fmlist.hpp', 'fmeditor.cpp'):
+for name in ('fmlist.cpp', 'fmlist.hpp'):
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
-edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",\n        "fmeditor.cpp",'))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",'))
 edit('gui/objects.hpp', sub1('class GUIScrollList : public', 'class GUIFmList;\nclass GUIScrollList : public'))
 edit('gui/objects.hpp', sub1('class GUIListBox : public GUIScrollList', """class GUIFmList : public GUIScrollList
 {
@@ -1275,43 +1434,6 @@ protected:
 	int mTouchX;
 };
 
-class GUIFmEditor : public GUIObject, public RenderObject, public ActionObject
-{
-public:
-	GUIFmEditor(xml_node<>* node);
-	virtual int Render(void);
-	virtual int Update(void);
-	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
-protected:
-	struct EdRow { size_t line, from, to; };
-	struct EdKey { int x, y, w, h, code; std::string label; };
-	int textTop() const;
-	int keysTop() const;
-	size_t pageRows() const;
-	size_t cursorRow() const;
-	void sync();
-	void layoutText();
-	void showCursor();
-	void placeCursor(size_t row, int col);
-	void remember(int kind);
-	void modified();
-	void type(const std::string& text);
-	void enter();
-	void backspace();
-	void move(int key);
-	void press(int key);
-	void buildKeys();
-	void scrollTo(int pos);
-	void drawText(int x, int y, const std::string& s, FontResource* font, const COLOR& c, int max_w);
-	FontResource* mFont;
-	FontResource* mKeyFont;
-	COLOR mTextColor, mBackColor, mKeyColor, mAccentColor;
-	std::vector<EdRow> mRows;
-	std::vector<EdKey> mKeys;
-	int mCharW, mLineH, mCols, mPressed, mDragY;
-	bool mRedraw, mDragging;
-};
-
 class GUIListBox : public GUIScrollList"""))
 edit('gui/pages.cpp', sub1('else if (type == "listbox")', """else if (type == "fmlist")
 		{
@@ -1320,20 +1442,28 @@ edit('gui/pages.cpp', sub1('else if (type == "listbox")', """else if (type == "f
 			mRenders.push_back(element);
 			mActions.push_back(element);
 		}
-		else if (type == "fmeditor")
-		{
-			GUIFmEditor* element = new GUIFmEditor(child);
-			mObjects.push_back(element);
-			mRenders.push_back(element);
-			mActions.push_back(element);
-		}
 		else if (type == "listbox")"""))
 
 FMTEXT_CPP = r"""
+void Fm_Nano(const std::string& path, const std::string& back)
+{
+	std::string quoted = "'";
+	for (char c : path) {
+		if ((unsigned char)c < 32)
+			return;            // cannot be typed into a shell
+		quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
+	}
+	DataManager::SetValue("tw_term_back", back);
+	DataManager::SetValue("tw_hide_kb", "0");
+	gui_changePage("terminalcommand");
+	// if something already runs there (nano with unsaved changes), it is only shown
+	if (term != NULL)
+		term->Run("nano -- " + quoted + "'");
+}
+
 int GUIAction::fmtext(std::string arg)
 {
-	std::string back = DataManager::GetStrValue("tw_fm_return");
-	std::string next = "fm_editor";
+	std::string next;
 	DataManager::SetValue("tw_fm_msg", "");
 	if (arg == "rename") {
 		std::string path = DataManager::GetStrValue("tw_filename1");
@@ -1343,17 +1473,8 @@ int GUIAction::fmtext(std::string arg)
 		std::string path = DataManager::GetStrValue("tw_filename1");
 		DataManager::SetValue("tw_fm_open", path);
 		DataManager::SetValue("tw_fm_return", "filemanageroptions");
-		FmText_Load(path);
-		DataManager::SetValue("tw_fm_msg", FmText_Error());
-	} else if (arg == "save" || arg == "savequit") {
-		bool ok = FmText_Save();
-		DataManager::SetValue("tw_fm_msg", ok ? "Сохранено" : FmText_Error());
-		if (ok && arg == "savequit")
-			next = back;
-	} else if (arg == "close") {
-		next = FmText_Dirty() ? "fm_unsaved" : back;
-	} else if (arg == "discard") {
-		next = back;
+		Fm_Nano(path, "filemanageroptions");
+		return 0;
 	}
 	gui_changePage(next);
 	return 0;
@@ -1366,8 +1487,6 @@ edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tA
 def editor_pages():
     lst = lambda mode, h: (f'<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="{h}"/>'
                            f'<icon folder="folder" file="file"/><data mode="{mode}"/></fmlist>\n')
-    act = lambda label, x, y, arg, style='main_button_half_height': btn(label, x, y, [('fmtext', arg)], style)
-    keys = lambda arg: ''.join(f'<action><touch key="{k}"/><action function="fmtext">{arg}</action></action>\n' for k in ('back', 'home'))
     out = ('<page name="fm_results">\n' + head('{@fmx_search=Search}', '%tw_fm_name%')
            + '<text style="text_m"><placement x="%indent%" y="%row1_y%"/><text>%tw_fm_root%</text></text>\n'
            + '<fmlist style="listbox"><placement x="%indent%" y="320" w="%content_width%" h="1310"/>'
@@ -1375,13 +1494,6 @@ def editor_pages():
            + '<text style="text_m"><placement x="%indent%" y="1650"/><text>{@fmx_dirs_count=Folders}: %tw_fm_dirs%, '
            + '{@fmx_files_count=files}: %tw_fm_files%</text></text>\n'
            + nav('fm_search') + '</page>\n')
-    out += ('<page name="fm_editor">\n' + head('%tw_fm_msg%', '%tw_fm_open%')
-            + '<fmeditor><placement x="0" y="%row1_y%" w="1080" h="1520"/><font resource="fixed"/><keyfont resource="font_m"/>'
-            + '<color text="%text_color%" background="%background_color%" key="#191B1F" accent="%accent_color%"/></fmeditor>\n'
-            + keys('close') + '</page>\n')
-    out += ('<page name="fm_unsaved">\n' + head(FM, '{@fmx_unsaved=There are unsaved changes}')
-            + act('{@fmx_save=Save}', '%indent%', '%row8_y%', 'savequit') + act('{@fmx_discard=Do not save}', '%center_x%', '%row8_y%', 'discard')
-            + nav('fm_editor') + '</page>\n')
     return out
 edit('gui/theme/common/portrait.xml', sub1('<page name="filemanageroptions">', editor_pages() + '<page name="filemanageroptions">'))
 
@@ -2264,16 +2376,10 @@ def translate(s):
         s = s[:first] + '#include "gui/gui.hpp"\n' + s[first:]
     return s
 
-translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmeditor.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
+translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
     edit(name, translate)
 
-def editor_labels(s):
-    for a, b in (('const char* tools[6]', 'const std::string tools[6]'),
-                 ('struct { int code, part; const char* label; } bottom[5]', 'struct { int code, part; std::string label; } bottom[5]')):
-        s = sub1(a, b)(s)
-    return s
-edit('gui/fmeditor.cpp', editor_labels)
 edit('gui/twlock.cpp', sub1('const char* labels[12]', 'const std::string labels[12]'))
 
 for lang, col in (('en', 1), ('ru', 2)):
