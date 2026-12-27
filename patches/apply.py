@@ -1698,6 +1698,9 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('fmx_archive', 'Archive', 'Архив'),
+        ('fmx_pack', 'Pack', 'Сжать'),
+        ('fmx_unpack', 'Unpack here', 'Распаковать'),
         ('fmx_font', 'Font', 'Шрифт'),
         ('fmx_font_hint', 'The screen is redrawn right away', 'Экран перерисуется сразу'),
         ('fmx_font_cond', 'Narrow', 'Узкий'),
@@ -2727,6 +2730,72 @@ def font_pages(s):
                     for k, p in (('back', 'settings'), ('home', 'main')))
     return s.replace('<page name="settings">', page + '</page>\n\t\t<page name="settings">', 1)
 edit('gui/theme/common/portrait.xml', font_pages)
+
+# 23. packing and unpacking in the file manager
+for name in ('twarc.cpp', 'twarc.hpp'):
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "twarc.cpp",'))
+edit('gui/action.cpp', lambda s: '#include "twarc.hpp"\n' + sub1('int GUIAction::fmmulti(std::string arg)', r"""static int fm_archive(const std::string& arg)
+{
+	std::vector<std::string> paths;
+	if (DataManager::GetIntValue("tw_fm_arc_multi"))
+		paths = FmSel_Kept();
+	else
+		paths.push_back(DataManager::GetStrValue("tw_filename1"));
+	std::string out;
+	gui_print("Подождите, это может занять время\n");
+	const int result = arg == "unpack" ? Arc_Unpack(paths.empty() ? "" : paths[0], out)
+			: Arc_Pack(paths, arg == "arczip", out);
+	if (result == ARC_OK)
+		gui_print("Создано: %s\n", out.c_str());
+	else if (result == ARC_NOT_ARCHIVE)
+		gui_print("Это не архив zip или tar\n");
+	else if (result == ARC_NO_TOOL)
+		gui_print("В этой сборке нет нужной программы, попробуйте TAR.GZ\n");
+	else
+		gui_print("Не получилось (мало места или повреждённый архив)\n");
+	return result != ARC_OK;
+}
+
+int GUIAction::fmmulti(std::string arg)""")(s))
+edit('gui/action.cpp', sub1('if (arg == "multi") {\n\t\tstatus = fm_multi();',
+    'if (arg == "arczip" || arg == "arctgz" || arg == "unpack") {\n\t\tstatus = fm_archive(arg);\n\t} else if (arg == "multi") {\n\t\tstatus = fm_multi();'))
+edit('gui/action.cpp', sub1('if (arg.compare("delete") == 0) {\n\t\t\tgui_changePage("fm_multi_delete");',
+    'if (arg == "archive") {\n\t\t\tDataManager::SetValue("tw_fm_arc_multi", 1);\n\t\t\tgui_changePage("fm_archive");\n\t\t} else if (arg.compare("delete") == 0) {\n\t\t\tgui_changePage("fm_multi_delete");'))
+
+def archive_pages(s):
+    def button(x, y, icon, label, action, cond=''):
+        return (f'<button style="main_button_half_height">{cond}<placement x="{x}" y="{y}"/><text>{label}</text>'
+                f'<icon resource="{icon}"/><actions>{action}</actions></button>\n')
+    def start(param, title):
+        return ''.join(f'<action function="set">{k}={v}</action>' for k, v in (
+            ('tw_back', 'filemanagerlist'), ('tw_action', 'fm'), ('tw_action_param', param),
+            ('tw_action_text1', title), ('tw_action_text2', ''), ('tw_complete_text1', title),
+            ('tw_has_action2', '0'), ('tw_has_cancel', '0'))) + '<action function="page">action_page</action>'
+    i = s.index('<page name="filemanageroptions">')
+    j = s.index('</page>', i)
+    s = s[:j] + button('%indent%', '%row17_y%', 'ic_zip', '{@fmx_archive=Archive}',
+                       '<action function="set">tw_fm_arc_multi=0</action><action function="page">fm_archive</action>') + s[j:]
+    i = s.index('<page name="fm_multi">')
+    j = s.index('</page>', i)
+    s = s[:j] + button('%center_x%', '1576', 'ic_zip', '{@fmx_pack=Pack}', '<action function="fmmulti">archive</action>') + s[j:]
+    page = ('<page name="fm_archive">\n<template name="page"/>\n'
+            '<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{@fmx_archive=Archive}</text></text>\n'
+            '<text style="text_m"><condition var1="tw_fm_arc_multi" var2="0"/><placement x="%indent%" y="%row2_y%"/><text>%tw_filename1%</text></text>\n'
+            '<text style="text_m"><condition var1="tw_fm_arc_multi" var2="1"/><placement x="%indent%" y="%row2_y%"/><text>{@fmx_marked=Marked}: %tw_fm_multi_n%</text></text>\n')
+    page += button('%indent%', '%row5_y%', 'ic_zip', 'ZIP', start('arczip', '{@fmx_pack=Pack}'))
+    page += button('%center_x%', '%row5_y%', 'ic_zip', 'TAR.GZ', start('arctgz', '{@fmx_pack=Pack}'))
+    # only a single file can be an archive to unpack
+    page += button('%indent%', '%row8_y%', 'ic_open', '{@fmx_unpack=Unpack here}', start('unpack', '{@fmx_unpack=Unpack here}'),
+                   '<condition var1="tw_fm_arc_multi" var2="0"/><condition var1="tw_fm_isfolder" var2="0"/>')
+    page += ('<action><touch key="back"/><action function="page">filemanagerlist</action></action>\n'
+             '<action><touch key="home"/><action function="page">main</action></action>\n</page>\n')
+    return s.replace('<page name="filemanageroptions">', page + '\t\t<page name="filemanageroptions">', 1)
+edit('gui/theme/common/portrait.xml', archive_pages)
+
+# 24. what was still shown in English with the Russian language
+edit('gui/terminal.cpp', sub1('output("\\r\\nChild process exited.\\r\\n");',
+    'output(("\\r\\n" + gui_lookup("term_exited", "Child process exited.") + "\\r\\n").c_str());'))
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
