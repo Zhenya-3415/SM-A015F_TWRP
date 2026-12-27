@@ -1358,10 +1358,86 @@ def mods_button(s):
     return s[:i] + page + button + s[j:]
 edit('gui/theme/common/portrait.xml', mods_button)
 
+# 19c. Russian keyboard in the terminal
+def cyrillic_keys(s):
+    s = sub1('MAX_KEYBOARD_LAYOUTS = 5,', 'MAX_KEYBOARD_LAYOUTS = 7,')(s)
+    return s
+edit('gui/objects.hpp', cyrillic_keys)
+def cyrillic_labels(s):
+    s = sub1("""	if (keychar > 32 && keychar < 127) {
+		// TODO: this will eventually need UTF-8 support
+		labelText = (char) keychar;""", """	if ((keychar > 32 && keychar < 127) || (keychar >= 0x400 && keychar < 0x500)) {
+		labelText = KeyText(keychar);""")(s)
+    s = sub1("""	if (keychar > 32 && keychar < 127 && mLongpressFont""", """	if (((keychar > 32 && keychar < 127) || (keychar >= 0x400 && keychar < 0x500)) && mLongpressFont""")(s)
+    s = sub1('		string text(1, keychar);', '		string text = KeyText(keychar);')(s)
+    return sub1('int GUIKeyboard::ParseKey(', """// a key of the Latin or Cyrillic alphabet as UTF-8
+static std::string KeyText(int c)
+{
+	if (c < 0x80)
+		return std::string(1, (char)c);
+	std::string s(1, (char)(0xc0 | (c >> 6)));
+	s += (char)(0x80 | (c & 0x3f));
+	return s;
+}
+
+int GUIKeyboard::ParseKey(""")(s)
+edit('gui/keyboard.cpp', cyrillic_labels)
+
+def terminal_keyboard(s):
+    i = s.index('<template name="keyboardtemplate">')
+    j = s.index('</template>', i) + len('</template>')
+    board = s[i:j].replace('"keyboardtemplate"', '"keyboardtermtemplate"')
+    bottom = '<row4 key01="162:layout3" key02="/" key03="540: " key04="." key05="162:action"/>'
+    assert board.count(bottom) == 2      # the English layouts, small and capital
+    board = board.replace(bottom, '<row4 key01="162:layout3" key02="162:layout5" key03="108:/" key04="378: " key05="108:." key06="162:action"/>'
+                          '\n					<keylabel key="0:layout5" text="РУ"/>')
+    def layout(number, upper):
+        code = lambda ch: ord(ch.upper() if upper else ch)
+        def row(n, letters, width, long={}, first='', last=''):
+            keys = ([first] if first else []) + [f'{width}:c:{code(ch)}' for ch in letters] + ([last] if last else [])
+            out = ''
+            for k, value in enumerate(keys, 1):
+                out += f' key{k:02d}="{value}"'
+                ch = letters[k - 1 - bool(first)] if 0 <= k - 1 - bool(first) < len(letters) else None
+                if ch in long:
+                    extra = long[ch]
+                    out += f' long{k:02d}=":c:{code(extra) if extra.isalpha() else ord(extra)}"'
+            return f'					<row{n}{out}/>\n'
+        other = 5 if upper else 6
+        caps = ' capslock="0" revert_layout="5"' if upper else ''
+        return (f'				<layout{number}>\n					<keysize height="161" width="98"{caps}/>\n'
+                + row(1, 'йцукенгшщзх', 98, {'е': 'ё'})
+                + row(2, 'фывапролджэ', 98)
+                + row(3, 'ячсмитьбю', 94, {'ь': 'ъ'}, f'117:layout{other}', '117:c:8')
+                + '					<row4 key01="162:layout3" key02="162:layout1" key03="108:," key04="378: " key05="108:." key06="162:action"/>\n'
+                + f'					<keylabel key="0:layout{other}" text="Shift" resource="{"shift_fill" if upper else "shift"}"/>\n'
+                + '					<keylabel key="0:layout3" text="?123"/>\n					<keylabel key="0:layout1" text="EN"/>\n'
+                + f'				</layout{number}>\n')
+    # the picture of the space bar is wider than this narrower key
+    space = '<keylabel key=" " text="Space" resource="space"/>'
+    assert space in board
+    board = board.replace(space, '<keylabel key=" " text="Space"/>')
+    k = board.index('</keyboard>')
+    board = board[:k] + layout(5, False) + layout(6, True) + '			' + board[k:]
+    return s[:j] + '\n\n		' + board + s[j:]
+edit('gui/theme/portrait_hdpi/ui.xml', terminal_keyboard)
+def use_keyboard(s):
+    i = s.index('<page name="terminalcommand">')
+    j = s.index('</page>', i)
+    page = s[i:j]
+    assert '<template name="keyboardtemplate"/>' in page
+    return s[:i] + page.replace('<template name="keyboardtemplate"/>', '<template name="keyboardtermtemplate"/>') + s[j:]
+edit('gui/theme/common/portrait.xml', use_keyboard)
+
 # 19a. The terminal learns what nano needs: a screen that scrolls, inserted and deleted
 # lines, and a way to know whether the shell is free before typing a command into it
 def terminal_vt(s):
     s = sub1('#include <sys/wait.h>', '#include <sys/wait.h>\n#include <dirent.h>')(s)
+    # UTF-8: whole ranges, and bytes above 127 are not control characters where char is signed
+    for was, now in (('if (cp < 0x7f) {', 'if (cp < 0x80) {'), ('else if (cp < 0x7ff) {', 'else if (cp < 0x800) {'),
+                     ('else if (cp < 0xffff) {', 'else if (cp < 0x10000) {'), ('if (ch < 32) {', 'if ((unsigned char)ch < 32) {')):
+        s = sub1(was, now)(s)
+    s = sub1('		execl("/system/bin/sh"', '		setenv("TERM", "bg1.25", 0);\n		execl("/system/bin/sh"')(s)
     s = sub1('	void resize(int xChars, int yChars, int w, int h)', r"""	// is the shell waiting for a command: no child of it is in the foreground
 	bool idle() const
 	{

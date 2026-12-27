@@ -36,7 +36,7 @@ jobs:
       - name: Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential curl flex git gnupg gperf libncurses5 libncurses5-dev libssl-dev libxml2-utils openjdk-11-jdk-headless python3 rsync unzip xsltproc zip zlib1g-dev
+          sudo apt-get install -y bc bison build-essential curl flex git gnupg gperf libncurses5 libncurses5-dev ncurses-term libssl-dev libxml2-utils openjdk-11-jdk-headless python3 rsync unzip xsltproc zip zlib1g-dev
           sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
           git config --global user.name ci
@@ -66,6 +66,15 @@ jobs:
           # upstream hardcodes system/lib64; this recovery is 32-bit
           sed -i 's#/system/lib64$#/system/lib#' "$HOME/twrp/external/magisk-prebuilt/resetprop/Android.mk"
 
+      - name: nano with Cyrillic
+        if: env.BUILD == 'true'
+        run: |
+          pip3 install ziglang==0.17.1
+          root="$HOME/twrp/device/samsung/a01q/recovery/root/system/bin"
+          mkdir -p "$root"
+          bash tools/build_nano.sh "$HOME/twrp/external/nano" "$HOME/twrp/external/libncurses" "$root/nano"
+          chmod 755 "$root/nano"
+
       - name: Build recovery
         if: env.BUILD == 'true'
         run: |
@@ -93,7 +102,7 @@ jobs:
         if: env.BUILD == 'true'
         run: |
           root="$HOME/twrp/out/target/product/a01q/recovery/root"
-          for f in system/lib/libresetprop.so system/bin/hwservicemanager vendor/bin/qseecomd; do
+          for f in system/bin/nano system/lib/libresetprop.so system/bin/hwservicemanager vendor/bin/qseecomd; do
             test -e "$root/$f" || { echo "::error::missing in ramdisk: $f"; exit 1; }
           done
           missing=""

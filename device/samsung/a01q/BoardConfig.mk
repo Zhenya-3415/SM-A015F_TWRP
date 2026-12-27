@@ -92,3 +92,7 @@ TW_CUSTOM_CPU_POS := 80
 TW_CUSTOM_CLOCK_POS := 320
 TW_CUSTOM_BATTERY_POS := 720
 TW_EXCLUDE_TWRPAPP := true
+
+# the stock nano cannot show Cyrillic (narrow ncurses): tools/build_nano.sh makes ours,
+# the workflow puts it into recovery/root
+TW_EXCLUDE_NANO := true
