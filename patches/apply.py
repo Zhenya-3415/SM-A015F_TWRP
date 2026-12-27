@@ -1696,7 +1696,7 @@ for name, en, ru in (
         ('fmx_mod_warn', 'Its uninstall script will not run', 'Скрипт удаления модуля не запустится'),
         ('fmx_mod_disable', 'Disable', 'Выключить'),
         ('fmx_mod_enable', 'Enable', 'Включить'),
-        ('fmx_mod_remove', 'Remove at boot', 'Удалить при загрузке'),
+        ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
         ('fmx_enter_new', 'Enter a name for the new file or folder:', 'Введите название нового файла или папки:'),
         ('fmx_enter_rename', 'Enter a new name:', 'Введите новое название:'),
