@@ -1698,6 +1698,13 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('fmx_font', 'Font', 'Шрифт'),
+        ('fmx_font_hint', 'The screen is redrawn right away', 'Экран перерисуется сразу'),
+        ('fmx_font_cond', 'Narrow', 'Узкий'),
+        ('fmx_w_light', 'Light', 'Тонкий'),
+        ('fmx_w_regular', 'Regular', 'Обычный'),
+        ('fmx_w_medium', 'Medium', 'Средний'),
+        ('fmx_w_bold', 'Bold', 'Жирный'),
         ('fmx_enter_new', 'Enter a name for the new file or folder:', 'Введите название нового файла или папки:'),
         ('fmx_enter_rename', 'Enter a new name:', 'Введите новое название:'),
         ('fmx_enter_search', 'Enter a part of the name:', 'Введите часть названия для поиска:'),
@@ -2432,17 +2439,47 @@ std::string gui_palette_key()
 	return current_palette().key;
 }
 
+// the chosen typeface stands in for the theme's own; languages with their own fonts keep them
+std::string gui_font_file(const std::string& file, int* percent)
+{
+	*percent = 100;
+	if (file != "RobotoCondensed-Regular.ttf")
+		return file;
+	std::string family = DataManager::GetStrValue("tw_font");
+	std::string weight = DataManager::GetStrValue("tw_font_weight");
+	if (family != "roboto" && family != "source")
+		family = "condensed";
+	if (weight != "light" && weight != "medium" && weight != "bold")
+		weight = "regular";
+	// the wider faces are set a little smaller so that long labels still fit
+	if (family == "roboto")
+		*percent = weight == "bold" ? 87 : 90;
+	else if (family == "source")
+		*percent = weight == "bold" ? 92 : 95;
+	else if (weight == "bold")
+		*percent = 96;
+	else if (weight == "regular")
+		return file;
+	return "tw_" + family + "_" + weight + ".ttf";
+}
+
+static std::string current_look()
+{
+	int percent;
+	return std::string(current_palette().key) + " " + gui_font_file("RobotoCondensed-Regular.ttf", &percent);
+}
+
 // the settings file is read after the theme: load the theme again if its colours are others
 void gui_palette_sync()
 {
-	if (!loaded_palette.empty() && loaded_palette != current_palette().key)
+	if (!loaded_palette.empty() && loaded_palette != current_look())
 		PageManager::RequestReload();
 }
 
 static void apply_palette()
 {
 	const Palette& p = current_palette();
-	loaded_palette = p.key;
+	loaded_palette = current_look();
 	DataManager::SetValue("accent_color", p.accent);
 	DataManager::SetValue("highlight", p.accent);
 	DataManager::SetValue("accent_color_semitransparent", std::string(p.accent) + "30");
@@ -2504,7 +2541,7 @@ edit('data.cpp', sub1('''	update_tz_environment_variables();
 	apply_adb_root();
 	gui_palette_sync();'''))
 edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");',
-                      f'mPersist.SetValue("tw_adb_root", "1");\n\tmPersist.SetValue("tw_palette", "{default}");'))
+                      f'mPersist.SetValue("tw_adb_root", "1");\n\tmPersist.SetValue("tw_palette", "{default}");\n\tmPersist.SetValue("tw_font", "condensed");\n\tmPersist.SetValue("tw_font_weight", "regular");'))
 
 # the icon sits over the label on tall buttons, beside it on low ones
 edit('gui/objects.hpp', sub1('''	GUIImage* mButtonImg;
@@ -2641,6 +2678,55 @@ def keys_gui(s):
     s = sub1('shade_pull = y < 70 && !Lock_Active();', 'Keys_Off();\n\tshade_pull = y < 70 && !Lock_Active();')(s)
     return sub1('#include "twlock.hpp"', '#include "twlock.hpp"\n#include "twkeys.hpp"')(s)
 edit('gui/gui.cpp', keys_gui)
+
+
+# 22. choice of the typeface and its weight
+fonts_src = os.path.join(here, 'files', 'fonts')
+for f in os.listdir(fonts_src):
+    shutil.copy(os.path.join(fonts_src, f), f'{R}/gui/theme/common/fonts/{f}')
+edit('gui/resources.cpp', sub1('void FontResource::LoadFont(xml_node<>* node, ZipArchiveHandle pZip)',
+    'std::string gui_font_file(const std::string& file, int* percent);\n\n'
+    'void FontResource::LoadFont(xml_node<>* node, ZipArchiveHandle pZip)'))
+def font_load(s):
+    i = s.index('void FontResource::LoadFont(xml_node<>* node')
+    j = s.index('void FontResource::DeleteFont', i) if 'void FontResource::DeleteFont' in s[i:] else s.index('void FontResource::Override', i)
+    part = s[i:j]
+    part = sub1('file = attr->value();', 'int percent = 100;\n\tfile = gui_font_file(attr->value(), &percent);')(part)
+    part, n = re.subn(r'gr_ttf_loadFont\((\w+(?:\.\w+\(\))?), font_size, dpi\)', r'gr_ttf_loadFont(\1, font_size * percent / 100, dpi)', part)
+    assert n == 2, n
+    return s[:i] + part + s[j:]
+edit('gui/resources.cpp', font_load)
+
+def font_pages(s):
+    i = s.index('<page name="settings">')
+    j = s.index('</page>', i)
+    button = ('<button style="main_button_half_height"><placement x="%center_x%" y="%row21a_y%"/>'
+              '<text>{@fmx_font=Font}</text><icon resource="ic_language"/>'
+              '<action function="page">settings_font</action></button>\n')
+    s = s[:j] + button + s[j:]
+    page = ('<page name="settings_font">\n<template name="page"/>\n'
+            '<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{@fmx_font=Font}</text></text>\n'
+            '<text style="text_m"><placement x="%col1_x_header%" y="%row4_header_y%"/><text>{@fmx_font_hint=The screen is redrawn right away}</text></text>\n')
+    def choice(x, y, variable, value, label):
+        # the chosen entry carries the tick
+        out = ''
+        for chosen, icon in ((True, 'ic_ok'), (False, 'ic_language' if variable == 'tw_font' else 'ic_rename')):
+            op = '=' if chosen else '!='
+            out += (f'<button style="main_button_half_height"><condition var1="{variable}" op="{op}" var2="{value}"/>'
+                    f'<placement x="{x}" y="{y}"/><text>{label}</text><icon resource="{icon}"/><actions>'
+                    f'<action function="set">{variable}={value}</action><action function="setpalette"/></actions></button>\n')
+        return out
+    page += choice('%indent%', '%row5_y%', 'tw_font', 'condensed', '{@fmx_font_cond=Narrow}')
+    page += choice('%center_x%', '%row5_y%', 'tw_font', 'roboto', 'Roboto')
+    page += choice('%indent%', '%row8_y%', 'tw_font', 'source', 'Source Sans')
+    page += choice('%indent%', '%row14_y%', 'tw_font_weight', 'light', '{@fmx_w_light=Light}')
+    page += choice('%center_x%', '%row14_y%', 'tw_font_weight', 'regular', '{@fmx_w_regular=Regular}')
+    page += choice('%indent%', '%row17_y%', 'tw_font_weight', 'medium', '{@fmx_w_medium=Medium}')
+    page += choice('%center_x%', '%row17_y%', 'tw_font_weight', 'bold', '{@fmx_w_bold=Bold}')
+    page += ''.join(f'<action><touch key="{k}"/><action function="page">{p}</action></action>\n'
+                    for k, p in (('back', 'settings'), ('home', 'main')))
+    return s.replace('<page name="settings">', page + '</page>\n\t\t<page name="settings">', 1)
+edit('gui/theme/common/portrait.xml', font_pages)
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
