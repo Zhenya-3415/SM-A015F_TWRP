@@ -1244,6 +1244,120 @@ edit('gui/theme/common/portrait.xml', fs_columns)
 edit('data.cpp', sub1('mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");', 'mPersist.SetValue(TW_USE_COMPRESSION_VAR, "0");\n\tmData.SetValue("tw_sd_p1_fs", "vfat");'))
 edit('gui/action.cpp', lambda s: '#include <algorithm>\n' + s)
 
+# 19b. Magisk / KernelSU modules
+MODS_CPP = r"""
+static void mod_show(size_t index)
+{
+	const Module& m = Mods_List()[index];
+	DataManager::SetValue("tw_mod_index", (int)index);
+	DataManager::SetValue("tw_mod_name", m.name);
+	DataManager::SetValue("tw_mod_info", m.version + (m.author.empty() ? "" : "  -  " + m.author));
+	DataManager::SetValue("tw_mod_desc", m.description);
+	std::string state = m.enabled ? "Включён" : "Выключен";
+	if (m.removing)
+		state = "Будет удалён при следующей загрузке";
+	else if (m.update)
+		state = "Обновится при следующей загрузке";
+	DataManager::SetValue("tw_mod_state", state);
+	DataManager::SetValue("tw_mod_enabled", m.enabled ? 1 : 0);
+	DataManager::SetValue("tw_mod_removing", m.removing ? 1 : 0);
+}
+
+static void mod_count(int count)
+{
+	std::string msg = "Раздел /data не читается: зашифрован или не подключён";
+	if (count == 0)
+		msg = "Модулей нет";
+	else if (count > 0)
+		msg = "Отметка слева включает и выключает модуль";
+	DataManager::SetValue("tw_mod_msg", msg);
+}
+
+void Fm_Module_Tap(size_t index, bool box)
+{
+	if (index >= Mods_List().size())
+		return;
+	if (box) {
+		if (!Mods_Set_Enabled(index, !Mods_List()[index].enabled))
+			DataManager::SetValue("tw_mod_msg", "Не удалось изменить модуль");
+		FmList_Changed();
+	} else {
+		mod_show(index);
+		gui_changePage("mod_view");
+	}
+}
+
+int GUIAction::fmmod(std::string arg)
+{
+	size_t index = DataManager::GetIntValue("tw_mod_index");
+	if (arg == "open") {
+		PartitionManager.Mount_By_Path("/data", false);
+		mod_count(Mods_Load());
+		FmList_Changed(true);
+		gui_changePage("mods");
+		return 0;
+	}
+	bool ok = true;
+	if (arg == "alloff") {
+		for (size_t i = 0; i < Mods_List().size(); i++)
+			ok = Mods_Set_Enabled(i, false) && ok;
+		if (!ok)
+			DataManager::SetValue("tw_mod_msg", "Не удалось изменить модуль");
+	} else if (index < Mods_List().size()) {
+		if (arg == "toggle")
+			Mods_Set_Enabled(index, !Mods_List()[index].enabled);
+		else if (arg == "remove")
+			Mods_Set_Remove(index, !Mods_List()[index].removing);
+		mod_show(index);
+	}
+	FmList_Changed();
+	return 0;
+}
+"""
+edit('gui/action.cpp', lambda s: '#include "twmods.hpp"\n' + s + MODS_CPP)
+edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmmod(std::string arg);'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmmod);'))
+
+def mod_pages():
+    button = lambda label, x, y, arg, cond='': (f'<button style="main_button_half_height">{cond}<placement x="{x}" y="{y}"/>'
+                                               f'<text>{label}</text><action function="fmmod">{arg}</action></button>\n')
+    when = lambda var, val: f'<condition var1="{var}" var2="{val}"/>'
+    out = ('<page name="mods">\n' + head('{@fmx_mods=Modules}', '%tw_mod_msg%')
+           + '<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1150"/>'
+           + '<icon folder="folder" file="file"/><check on="checkbox_true" off="checkbox_false"/>'
+           + '<tree dir="%accent_color%" line="#A7A59F"/><data mode="modules"/></fmlist>\n'
+           + button('{@fmx_mods_off=All off}', '%center_x%', '%row21a_y%', 'alloff')
+           + nav('advanced') + '</page>\n')
+    pairs = [('tw_back', 'mods'), ('tw_action', 'fm'), ('tw_action_param', 'moddelete'), ('tw_text1', '{@fmx_mod_delete=Delete now}'),
+             ('tw_text2', '%tw_mod_name%'), ('tw_text3', '{@fmx_mod_warn=Its uninstall script will not run}'), ('tw_text4', ''),
+             ('tw_action_text1', '{@fmx_mod_delete=Delete now}'), ('tw_action_text2', ''),
+             ('tw_complete_text1', '{@fmx_mod_delete=Delete now}'), ('tw_has_action2', '0'), ('tw_has_cancel', '0'),
+             ('tw_slider_text', '{@swipe_to_confirm=Swipe to Confirm}')]
+    text = lambda y, value: f'<text style="text_m"><placement x="%indent%" y="{y}"/><text>{value}</text></text>\n'
+    out += ('<page name="mod_view">\n' + head('%tw_mod_name%', '%tw_mod_info%')
+            + text('%row1_y%', '%tw_mod_state%') + text('%row2_y%', '%tw_mod_desc%')
+            + button('{@fmx_mod_disable=Disable}', '%indent%', '%row8_y%', 'toggle', when('tw_mod_enabled', 1))
+            + button('{@fmx_mod_enable=Enable}', '%indent%', '%row8_y%', 'toggle', when('tw_mod_enabled', 0))
+            + button('{@fmx_mod_remove=Remove at boot}', '%center_x%', '%row8_y%', 'remove', when('tw_mod_removing', 0))
+            + button('{@fmx_mod_keep=Do not remove}', '%center_x%', '%row8_y%', 'remove', when('tw_mod_removing', 1))
+            + btn('{@fmx_mod_delete=Delete now}', '%indent%', '%row11_y%',
+                  [('set', f'{k}={v}') for k, v in pairs] + [('page', 'confirm_action')])
+            + nav('mods') + '</page>\n')
+    return out
+edit('gui/theme/common/portrait.xml', sub1('<page name="filemanageroptions">', mod_pages() + '<page name="filemanageroptions">'))
+def mods_button(s):
+    i = s.index('<page name="advanced">')
+    j = s.index('</page>', i)
+    button = ('<button style="main_button_half_height"><placement x="%center_x%" y="%row13a_y%"/><text>{@fmx_mods=Modules}</text>'
+              '<action function="fmmod">open</action></button>\n')
+    # ADB Sideload was full width: it now shares its row
+    page = s[i:j]
+    k = page.index('{@adb_sideload_btn=ADB Sideload}')
+    b = page.rindex('<button style="main_button_half_height_full_width">', 0, k)
+    page = page[:b] + '<button style="main_button_half_height">' + page[b + len('<button style="main_button_half_height_full_width">'):]
+    return s[:i] + page + button + s[j:]
+edit('gui/theme/common/portrait.xml', mods_button)
+
 # 19a. The terminal learns what nano needs: a screen that scrolls, inserted and deleted
 # lines, and a way to know whether the shell is free before typing a command into it
 def terminal_vt(s):
@@ -1405,9 +1519,9 @@ edit('data.cpp', sub1('mData.SetValue("tw_sd_p1_fs", "vfat");', 'mData.SetValue(
 
 # 19. Search tree as a native TWRP list; files are edited with nano
 import shutil
-for name in ('fmlist.cpp', 'fmlist.hpp'):
+for name in ('fmlist.cpp', 'fmlist.hpp', 'twmods.cpp', 'twmods.hpp'):
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
-edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",'))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "fmlist.cpp",\n        "twmods.cpp",'))
 edit('gui/objects.hpp', sub1('class GUIScrollList : public', 'class GUIFmList;\nclass GUIScrollList : public'))
 edit('gui/objects.hpp', sub1('class GUIListBox : public GUIScrollList', """class GUIFmList : public GUIScrollList
 {
@@ -1428,6 +1542,8 @@ protected:
 	size_t UpRows() const;
 	void RenderEntry(size_t index, int yPos, bool selected);
 	void SelectEntry(size_t index);
+	void RenderModule(size_t index, int yPos, bool selected);
+	bool mModules;
 	ImageResource* mChecked;
 	ImageResource* mUnchecked;
 	bool mSelect;
@@ -1498,6 +1614,14 @@ def editor_pages():
 edit('gui/theme/common/portrait.xml', sub1('<page name="filemanageroptions">', editor_pages() + '<page name="filemanageroptions">'))
 
 for name, en, ru in (
+        ('fmx_mods', 'Modules', 'Модули'),
+        ('fmx_mods_off', 'All off', 'Выключить все'),
+        ('fmx_mod_delete', 'Delete now', 'Удалить сейчас'),
+        ('fmx_mod_warn', 'Its uninstall script will not run', 'Скрипт удаления модуля не запустится'),
+        ('fmx_mod_disable', 'Disable', 'Выключить'),
+        ('fmx_mod_enable', 'Enable', 'Включить'),
+        ('fmx_mod_remove', 'Remove at boot', 'Удалить при загрузке'),
+        ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
         ('fmx_enter_new', 'Enter a name for the new file or folder:', 'Введите название нового файла или папки:'),
         ('fmx_enter_rename', 'Enter a new name:', 'Введите новое название:'),
         ('fmx_enter_search', 'Enter a part of the name:', 'Введите часть названия для поиска:'),
@@ -1648,7 +1772,7 @@ int GUIAction::fmmulti(std::string arg)
 edit('gui/objects.hpp', sub1('int fmperms(std::string arg);', 'int fmperms(std::string arg);\n\tint fmmulti(std::string arg);'))
 edit('gui/action.cpp', sub1('ADD_ACTION(fmperms);', 'ADD_ACTION(fmperms);\n\t\tADD_ACTION(fmmulti);'))
 edit('gui/action.cpp', sub1('int GUIAction::fmperms(', FMM_CPP.lstrip('\n') + '\nint GUIAction::fmperms('))
-edit('gui/action.cpp', sub1('if (arg == "delete") {', 'if (arg == "multi") {\n\t\tstatus = fm_multi();\n\t} else if (arg == "delete") {'))
+edit('gui/action.cpp', sub1('if (arg == "delete") {', 'if (arg == "multi") {\n\t\tstatus = fm_multi();\n\t} else if (arg == "moddelete") {\n\t\t// modules are deleted like files, with progress and a result page\n\t\tstatus = Mods_Delete(DataManager::GetIntValue("tw_mod_index")) ? 0 : 1;\n\t\tFmList_Changed();\n\t} else if (arg == "delete") {'))
 
 def multi_pages(s):
     run = [('tw_back', 'fm_multi_back'), ('tw_action', 'fm'), ('tw_action_param', 'multi'), ('tw_action_text2', ''),

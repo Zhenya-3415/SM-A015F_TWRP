@@ -20,6 +20,7 @@
 #include "objects.hpp"
 #include "pages.hpp"
 #include "fmlist.hpp"
+#include "twmods.hpp"
 
 int gui_changePage(std::string newPage);
 
@@ -215,6 +216,13 @@ void FmSel_Keep()
 
 const std::vector<std::string>& FmSel_Kept() { return kept; }
 
+void FmList_Changed(bool top)
+{
+	revision++;
+	if (top)
+		generation++;
+}
+
 GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 {
 	mFolderIcon = mFileIcon = NULL;
@@ -225,11 +233,15 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mFileIcon = LoadAttrImage(child, "file");
 	}
 	mChecked = mUnchecked = NULL;
-	mSelect = false;
+	mSelect = mModules = false;
 	mTouchX = 0;
 	xml_node<>* data = FindNode(node, "data");
 	if (data && data->first_attribute("mode"))
-		mSelect = std::string(data->first_attribute("mode")->value()) == "select";
+	{
+		std::string mode = data->first_attribute("mode")->value();
+		mSelect = mode == "select";
+		mModules = mode == "modules";
+	}
 	child = FindNode(node, "check");
 	if (child) {
 		mChecked = LoadAttrImage(child, "on");
@@ -242,7 +254,7 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mLineColor = LoadAttrColor(child, "line", mFontColor);
 	}
 	// the branch lines run from row to row without a break
-	if (!mSelect)
+	if (!mSelect && !mModules)
 		mSeparatorH = 0;
 	// no pictures are drawn, their size only keeps the rows high enough to touch
 	int h = 0;
@@ -287,6 +299,38 @@ void GUIFmList::RenderEntry(size_t index, int yPos, bool selected)
 	if (mFont && mFont->GetResource())
 		gr_textEx_scaleW(x, middle, text.c_str(), mFont->GetResource(), mRenderX + mRenderW - x, TEXT_ONLY_RIGHT, 0);
 }
+
+// a module: the box is its switch, the rest of the row opens its page
+void GUIFmList::RenderModule(size_t index, int yPos, bool selected)
+{
+	if (index >= Mods_List().size())
+		return;
+	const Module& m = Mods_List()[index];
+	if (selected && hasHighlightColor) {
+		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
+		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
+	}
+	const int middle = yPos + actualItemHeight / 2;
+	int x = mRenderX + 8;
+	ImageResource* box = m.enabled ? mChecked : mUnchecked;
+	if (box && box->GetResource()) {
+		gr_blit(box->GetResource(), 0, 0, box->GetWidth(), box->GetHeight(), x, middle - box->GetHeight() / 2);
+		x += box->GetWidth() + 24;
+	}
+	std::string text = m.name;
+	if (!m.version.empty())
+		text += "  " + m.version;
+	if (m.removing)
+		text = std::string("[удалится] ") + text;
+	else if (m.update)
+		text = std::string("[обновится] ") + text;
+	const COLOR& color = m.removing ? mLineColor : mFontColor;
+	gr_color(color.red, color.green, color.blue, color.alpha);
+	if (mFont && mFont->GetResource())
+		gr_textEx_scaleW(x, middle, text.c_str(), mFont->GetResource(), mRenderX + mRenderW - x, TEXT_ONLY_RIGHT, 0);
+}
+
+void Fm_Module_Tap(size_t index, bool box);
 
 void GUIFmList::SelectEntry(size_t index)
 {
@@ -343,6 +387,8 @@ int GUIFmList::Update(void)
 
 size_t GUIFmList::GetItemCount()
 {
+	if (mModules)
+		return Mods_List().size();
 	if (mSelect)
 		return UpRows() + FmSel_Entries().size();
 	return visible_nodes().size();
@@ -351,6 +397,10 @@ size_t GUIFmList::GetItemCount()
 // drawn like "tree": the branches are lines, so they fit any font and row height
 void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 {
+	if (mModules) {
+		RenderModule(index, yPos, selected);
+		return;
+	}
 	if (mSelect) {
 		RenderEntry(index, yPos, selected);
 		return;
@@ -389,6 +439,11 @@ void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 
 void GUIFmList::NotifySelect(size_t index)
 {
+	if (mModules) {
+		int box = mRenderX + (mChecked && mChecked->GetResource() ? mChecked->GetWidth() + 40 : 130);
+		Fm_Module_Tap(index, mTouchX <= box);
+		return;
+	}
 	if (mSelect) {
 		SelectEntry(index);
 		return;

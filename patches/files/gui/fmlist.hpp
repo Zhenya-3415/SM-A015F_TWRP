@@ -21,5 +21,6 @@ void FmSel_Keep();                             // the marked paths stay while an
 const std::vector<std::string>& FmSel_Kept();
 
 // opens the file in nano on the terminal page; "back" returns to the given page
+void FmList_Changed(bool top = false);          // redraw, or also scroll back to the top
 void Fm_Nano(const std::string& path, const std::string& back);
 #endif
