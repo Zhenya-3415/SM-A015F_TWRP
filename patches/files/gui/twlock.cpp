@@ -19,6 +19,7 @@
 #include "objects.hpp"
 #include "pages.hpp"
 #include "twlock.hpp"
+#include "twkeys.hpp"
 
 int gui_changeOverlay(std::string overlay);
 
@@ -632,6 +633,47 @@ void GUILock::BuildKeys()
 		Button(x0, y, w * 15 / 100, ROW_H, K_SYMBOLS, mSymbols ? "ABC" : "#+=");
 		Button(x0 + w * 15 / 100, y, w * 57 / 100, ROW_H, K_SPACE, "пробел");
 		Button(x0 + w * 72 / 100, y, w - w * 72 / 100, ROW_H, K_OK, "Готово");
+	} else if (Kind() == LOCK_PATTERN && Keys_Active()) {
+		Button(x0 + 90, bottom - 110, w - 180, 100, K_OK, "Готово");
+	}
+}
+
+void GUILock::KeyTargets(std::vector<KeyTarget>& out)
+{
+	if (!isConditionTrue())
+		return;
+	BuildKeys();
+	std::vector<KeyTarget> keys;
+	for (size_t i = 0; i < mKeys.size(); i++) {
+		const LockKey& k = mKeys[i];
+		const int x = k.x, y = k.y, w = k.w, h = k.h;
+		KeyTarget t;
+		t.x = x;
+		t.y = y;
+		t.confirm = false;
+		t.rect = [=](int& rx, int& ry, int& rw, int& rh) { rx = x; ry = y; rw = w; rh = h; return true; };
+		t.press = [=]() {
+			PageManager::NotifyTouch(TOUCH_START, x + w / 2, y + h / 2);
+			PageManager::NotifyTouch(TOUCH_RELEASE, x + w / 2, y + h / 2);
+		};
+		out.push_back(t);
+	}
+	if (Kind() != LOCK_PATTERN || (mMode == MODE_SETUP && (mStep == STEP_TYPE || mStep == STEP_WARN)))
+		return;
+	for (int i = 0; i < 9; i++) {
+		int cx, cy;
+		Dot(i, cx, cy);
+		KeyTarget t;
+		t.x = cx - 75;
+		t.y = cy - 75;
+		t.confirm = false;
+		t.rect = [=](int& x, int& y, int& w, int& h) { x = cx - 75; y = cy - 75; w = h = 150; return true; };
+		t.press = [this, cx, cy]() {
+			mMessage.clear();
+			Trace(cx, cy);
+			mRedraw = true;
+		};
+		out.push_back(t);
 	}
 }
 

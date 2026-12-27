@@ -2592,6 +2592,56 @@ def translate(s):
 compact('reboot', (('%row8_y%', '640'), ('%row13a_y%', '928'), ('%row18a_y%', '1216'), ('%row17_y%', '1524'), ('%row19_y%', '1580')))
 compact('advanced', (('%row8_y%', '640'), ('%row13a_y%', '928'), ('%row17_y%', '1144')))
 
+# 21. control with the hardware keys
+for name in ('twkeys.cpp', 'twkeys.hpp'):
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "twkeys.cpp",'))
+
+def keys_objects(s):
+    s = sub1('#include "gui/placement.h"', '#include "gui/placement.h"\n#include "twkeys.hpp"')(s)
+    s = sub1('virtual int NotifyKey(int key __unused, bool down __unused) { return 1; }',
+             'virtual int NotifyKey(int key __unused, bool down __unused) { return 1; }\n\n'
+             '\t// what the hardware keys can press here\n'
+             '\tvirtual void KeyTargets(std::vector<KeyTarget>& out __unused) {}')(s)
+    for cls in ('GUIButton', 'GUICheckbox', 'GUIScrollList', 'GUISlider', 'GUIKeyboard', 'GUISliderValue', 'GUILock'):
+        k = re.search(r'class %s ?: [^\n]*\n\{\npublic:\n' % cls, s).end()
+        extra = '\tvirtual void KeyTargets(std::vector<KeyTarget>& out);\n'
+        if cls == 'GUIScrollList':
+            extra += '\tvirtual void KeyBox(std::vector<KeyTarget>& out __unused, const KeyTarget& row __unused) {}\n'
+        s = s[:k] + extra + s[k:]
+    k = re.search(r'class GUIFmList : public GUIScrollList\n\{\npublic:\n', s).end()
+    return s[:k] + '\tvirtual void KeyBox(std::vector<KeyTarget>& out, const KeyTarget& row);\n' + s[k:]
+edit('gui/objects.hpp', keys_objects)
+
+edit('gui/pages.hpp', sub1('static void KeepLock();', 'static void KeepLock();\n\tstatic Page* KeyPage();'))
+edit('gui/pages.hpp', sub1('bool OnTop(Page* page)', 'Page* Top() { return mOverlays.empty() ? mCurrentPage : mOverlays.back(); }\n\tbool OnTop(Page* page)'))
+edit('gui/pages.hpp', sub1('class Page\n{\npublic:\n', 'class Page\n{\npublic:\n\tconst std::vector<ActionObject*>& Actions() { return mActions; }\n'))
+edit('gui/pages.cpp', sub1('int PageManager::Render(void)', 'Page* PageManager::KeyPage()\n{\n\treturn mCurrentSet ? mCurrentSet->Top() : NULL;\n}\n\nint PageManager::Render(void)'))
+edit('gui/pages.cpp', sub1('int res = (mCurrentSet ? mCurrentSet->Render() : -1);\n',
+                           'int res = (mCurrentSet ? mCurrentSet->Render() : -1);\n\tKeys_Draw();\n'))
+edit('gui/pages.cpp', sub1('int res = (mCurrentSet ? mCurrentSet->Update() : -1);\n',
+                           'int res = (mCurrentSet ? mCurrentSet->Update() : -1);\n'
+                           '\t// the frame lies over the page, so a partly redrawn page is drawn whole\n'
+                           '\tif (Keys_Dirty() || (res > 0 && Keys_Active()))\n\t\tres = 2;\n'))
+
+def keys_gui(s):
+    s = sub1('if (ev.code == KEY_POWER && ev.value == 1) {\n\t\tstatic double last = 0;',
+             'if (ev.code == KEY_POWER && ev.value == 1 && !Keys_Active()) {\n\t\tstatic double last = 0;')(s)
+    s = sub1('''			last = seconds;
+		}
+	}
+''', '''			last = seconds;
+		}
+	}
+	if (Keys_Event(ev.code, ev.value)) {
+		key_status = KS_NONE;
+		return;
+	}
+''')(s)
+    s = sub1('shade_pull = y < 70 && !Lock_Active();', 'Keys_Off();\n\tshade_pull = y < 70 && !Lock_Active();')(s)
+    return sub1('#include "twlock.hpp"', '#include "twlock.hpp"\n#include "twkeys.hpp"')(s)
+edit('gui/gui.cpp', keys_gui)
+
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
     edit(name, translate)
