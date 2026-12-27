@@ -11,7 +11,7 @@ void FmTree_Sort();                            // folders first, then files, hea
 void FmTree_Count(int& dirs, int& files);
 
 // several files at once: the entries of one folder with their marks
-struct FmEntry { std::string name, path; bool dir, marked; unsigned long long size; };
+struct FmEntry { std::string name, path; bool dir, marked; unsigned long long size; long long time; };
 void FmSel_Open(const std::string& dir);
 const std::string& FmSel_Dir();
 std::vector<FmEntry>& FmSel_Entries();
@@ -23,4 +23,10 @@ const std::vector<std::string>& FmSel_Kept();
 // opens the file in nano on the terminal page; "back" returns to the given page
 void FmList_Changed(bool top = false);          // redraw, or also scroll back to the top
 void Fm_Nano(const std::string& path, const std::string& back);
+
+// sorting of the file manager
+std::string Fm_Size_Text(unsigned long long bytes);
+// everything inside a folder; "left" bounds the work of one listing
+unsigned long long Fm_Dir_Size(const std::string& path, long& left);
+std::string Fm_Ext(const std::string& name);   // lower case, empty without one
 #endif

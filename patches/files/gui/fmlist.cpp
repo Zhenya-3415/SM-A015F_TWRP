@@ -51,6 +51,54 @@ std::vector<size_t> visible_nodes()
 
 } // namespace
 
+std::string Fm_Ext(const std::string& name)
+{
+	const size_t dot = name.find_last_of('.');
+	if (dot == std::string::npos || dot == 0)
+		return "";
+	std::string ext = name.substr(dot + 1);
+	for (char& c : ext)
+		c = tolower(c);
+	return ext;
+}
+
+static unsigned long long folder_size(const std::string& path, dev_t device, long& left)
+{
+	unsigned long long total = 0;
+	DIR* d = opendir(path.c_str());
+	if (!d)
+		return 0;
+	while (left > 0) {
+		dirent* e = readdir(d);
+		if (!e)
+			break;
+		const std::string n = e->d_name;
+		if (n == "." || n == "..")
+			continue;
+		left--;
+		const std::string full = path + "/" + n;
+		struct stat st;
+		if (lstat(full.c_str(), &st) != 0)
+			continue;
+		if (S_ISREG(st.st_mode))
+			total += st.st_size;
+		else if (S_ISDIR(st.st_mode) && st.st_dev == device)    // not into other partitions
+			total += folder_size(full, device, left);
+	}
+	closedir(d);
+	return total;
+}
+
+unsigned long long Fm_Dir_Size(const std::string& path, long& left)
+{
+	// these show the kernel, not files
+	if (path == "/proc" || path == "/sys" || path == "/dev" ||
+			path == "//proc" || path == "//sys" || path == "//dev")
+		return 0;
+	struct stat st;
+	return lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? folder_size(path, st.st_dev, left) : 0;
+}
+
 static std::string size_text(unsigned long long bytes)
 {
 	const char* units[] = { "Б", "КБ", "МБ", "ГБ" };
@@ -64,6 +112,8 @@ static std::string size_text(unsigned long long bytes)
 	snprintf(buf, sizeof(buf), u && v < 10 ? "%.1f %s" : "%.0f %s", v, units[u]);
 	return buf;
 }
+
+std::string Fm_Size_Text(unsigned long long bytes) { return size_text(bytes); }
 
 void FmTree_Clear()
 {
@@ -174,8 +224,29 @@ void FmSel_Open(const std::string& dir)
 		}
 		closedir(d);
 	}
-	std::sort(entries.begin(), entries.end(), [](const FmEntry& a, const FmEntry& b) {
-		return a.dir != b.dir ? a.dir : a.name < b.name;
+	// the order chosen in the file manager
+	const int order = DataManager::GetIntValue("tw_gui_sort_order");
+	const int by = order < 0 ? -order : order;
+	long left = 200000;
+	for (FmEntry& e : entries) {
+		struct stat st;
+		if (by == 2 && lstat(e.path.c_str(), &st) == 0)
+			e.time = st.st_mtime;
+		if (by == 3 && e.dir)
+			e.size = Fm_Dir_Size(e.path, left);
+	}
+	std::sort(entries.begin(), entries.end(), [order, by](const FmEntry& a, const FmEntry& b) {
+		if (a.dir != b.dir)
+			return a.dir;
+		const FmEntry& x = order < 0 ? b : a;
+		const FmEntry& y = order < 0 ? a : b;
+		if (by == 2 && x.time != y.time)
+			return x.time < y.time;
+		if (by == 3 && x.size != y.size)
+			return x.size < y.size;
+		if (by == 4 && !a.dir && Fm_Ext(x.name) != Fm_Ext(y.name))
+			return Fm_Ext(x.name) < Fm_Ext(y.name);
+		return strcasecmp(x.name.c_str(), y.name.c_str()) < 0;
 	});
 	DataManager::SetValue("tw_fm_sel_dir", folder);
 	DataManager::SetValue("tw_fm_sel_n", "0");
@@ -293,7 +364,7 @@ void GUIFmList::RenderEntry(size_t index, int yPos, bool selected)
 		x += icon->GetWidth() + 20;
 	}
 	std::string text = up ? ".." : e->name;
-	if (e && !e->dir)
+	if (e && (!e->dir || abs(DataManager::GetIntValue("tw_gui_sort_order")) == 3))
 		text += "   (" + size_text(e->size) + ")";
 	gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
 	if (mFont && mFont->GetResource())

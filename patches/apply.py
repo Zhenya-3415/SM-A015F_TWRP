@@ -1698,6 +1698,7 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('sort_by_type', 'Type', 'Тип'),
         ('fmx_archive', 'Archive', 'Архив'),
         ('fmx_pack', 'Pack', 'Сжать'),
         ('fmx_unpack', 'Unpack here', 'Распаковать'),
@@ -2796,6 +2797,56 @@ edit('gui/theme/common/portrait.xml', archive_pages)
 # 24. what was still shown in English with the Russian language
 edit('gui/terminal.cpp', sub1('output("\\r\\nChild process exited.\\r\\n");',
     'output(("\\r\\n" + gui_lookup("term_exited", "Child process exited.") + "\\r\\n").c_str());'))
+
+# 25. sorting: by type as well, and folders by what is inside them
+def selector_sort(s):
+    start = s.index('case 3: // by size largest first')
+    end = s.index('case 2: // by last modified date')
+    s = s[:start] + """case 3:
+			if (d1.fileSize == d2.fileSize)
+				return (strcasecmp(d1.fileName.c_str(), d2.fileName.c_str()) < 0);
+			return d1.fileSize < d2.fileSize;
+		case -3:
+			if (d1.fileSize == d2.fileSize)
+				return (strcasecmp(d1.fileName.c_str(), d2.fileName.c_str()) > 0);
+			return d1.fileSize > d2.fileSize;
+		case 4:
+			if (d1.fileType != DT_DIR && Fm_Ext(d1.fileName) != Fm_Ext(d2.fileName))
+				return Fm_Ext(d1.fileName) < Fm_Ext(d2.fileName);
+			return (strcasecmp(d1.fileName.c_str(), d2.fileName.c_str()) < 0);
+		""" + s[end:]
+    s = sub1('std::sort(mFolderList.begin(), mFolderList.end(), fileSort);', """if (mSortOrder == 3 || mSortOrder == -3) {
+		long left = 200000;
+		for (FileData& f : mFolderList)
+			if (f.fileName != "..")
+				f.fileSize = Fm_Dir_Size((folder == "/" ? "" : folder) + "/" + f.fileName, left);
+	}
+	std::sort(mFolderList.begin(), mFolderList.end(), fileSort);""")(s)
+    s = sub1('RenderStdItem(yPos, selected, icon, text.c_str());', """// sorted by size, so the size is shown
+	if (mSortOrder == 3 || mSortOrder == -3) {
+		const FileData& f = itemindex < folderSize ? mFolderList.at(itemindex) : mFileList.at(itemindex - folderSize);
+		if (f.fileName != "..")
+			text += "   (" + Fm_Size_Text(f.fileSize) + ")";
+	}
+	RenderStdItem(yPos, selected, icon, text.c_str());""")(s)
+    return '#include "fmlist.hpp"\n' + s
+edit('gui/fileselector.cpp', selector_sort)
+
+# the first button of the sort bar goes: name, name backwards, type
+def sort_bar(s):
+    i = s.index('<template name="sort_options">')
+    j = s.index('</template>', i)
+    part = s[i:j]
+    part = sub1('<action function="set">tw_gui_sort_order=1</action>\n\t\t\t</button>',
+                '<action function="set">tw_gui_sort_order=4</action>\n\t\t\t</button>')(part)
+    empty = '<condition var1="tw_gui_sort_order" op="!=" var2="-1"/>'
+    part = sub1(empty, empty + '\n\t\t\t\t\t<condition var1="tw_gui_sort_order" op="!=" var2="4"/>')(part)
+    first = part.index('<button>')
+    button = part[first:part.index('</button>', first) + len('</button>')]
+    by_type = (button.replace('var2="1"', 'var2="4"').replace('{@sort_by_name_only=Name}', '{@sort_by_type=Type}')
+               .replace('tw_gui_sort_order=-1', 'tw_gui_sort_order=1'))
+    return s[:i] + part + '\t' + by_type + '\n\t\t' + s[j:]
+edit('gui/theme/portrait_hdpi/ui.xml', sort_bar)
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
