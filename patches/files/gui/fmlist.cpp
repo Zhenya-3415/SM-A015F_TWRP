@@ -21,6 +21,8 @@
 #include "pages.hpp"
 #include "fmlist.hpp"
 #include "twmods.hpp"
+#include "twapps.hpp"
+#include <time.h>
 
 int gui_changePage(std::string newPage);
 
@@ -304,7 +306,7 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mFileIcon = LoadAttrImage(child, "file");
 	}
 	mChecked = mUnchecked = NULL;
-	mSelect = mModules = false;
+	mSelect = mModules = mApps = false;
 	mTouchX = 0;
 	xml_node<>* data = FindNode(node, "data");
 	if (data && data->first_attribute("mode"))
@@ -312,6 +314,7 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		std::string mode = data->first_attribute("mode")->value();
 		mSelect = mode == "select";
 		mModules = mode == "modules";
+		mApps = mode == "apps";
 	}
 	child = FindNode(node, "check");
 	if (child) {
@@ -325,7 +328,7 @@ GUIFmList::GUIFmList(xml_node<>* node) : GUIScrollList(node)
 		mLineColor = LoadAttrColor(child, "line", mFontColor);
 	}
 	// the branch lines run from row to row without a break
-	if (!mSelect && !mModules)
+	if (!mSelect && !mModules && !mApps)
 		mSeparatorH = 0;
 	// no pictures are drawn, their size only keeps the rows high enough to touch
 	int h = 0;
@@ -403,6 +406,35 @@ void GUIFmList::RenderModule(size_t index, int yPos, bool selected)
 
 void Fm_Module_Tap(size_t index, bool box);
 
+// an application: its name, then what the list is sorted by
+void GUIFmList::RenderApp(size_t index, int yPos, bool selected)
+{
+	if (index >= Apps_List().size())
+		return;
+	const App& a = Apps_List()[index];
+	if (selected && hasHighlightColor) {
+		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
+		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
+	}
+	std::string info = size_text(a.size);
+	if (DataManager::GetIntValue("tw_app_sort") == 2 && a.installed > 0) {
+		const time_t when = a.installed / 1000;
+		char day[16];
+		tm parts;
+		if (localtime_r(&when, &parts) && strftime(day, sizeof(day), "%d.%m.%Y", &parts))
+			info = day;
+	}
+	const int middle = yPos + actualItemHeight / 2;
+	if (!mFont || !mFont->GetResource())
+		return;
+	// the figure keeps its place on the right, a long name is cut before it
+	const int width = gr_ttf_measureEx(info.c_str(), mFont->GetResource());
+	gr_color(mLineColor.red, mLineColor.green, mLineColor.blue, mLineColor.alpha);
+	gr_textEx_scaleW(mRenderX + mRenderW - width - 8, middle, info.c_str(), mFont->GetResource(), width + 8, TEXT_ONLY_RIGHT, 0);
+	gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
+	gr_textEx_scaleW(mRenderX + 8, middle, a.label.c_str(), mFont->GetResource(), mRenderW - width - 40, TEXT_ONLY_RIGHT, 0);
+}
+
 void GUIFmList::SelectEntry(size_t index)
 {
 	if (index < UpRows()) {
@@ -458,6 +490,8 @@ int GUIFmList::Update(void)
 
 size_t GUIFmList::GetItemCount()
 {
+	if (mApps)
+		return Apps_List().size();
 	if (mModules)
 		return Mods_List().size();
 	if (mSelect)
@@ -468,6 +502,10 @@ size_t GUIFmList::GetItemCount()
 // drawn like "tree": the branches are lines, so they fit any font and row height
 void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 {
+	if (mApps) {
+		RenderApp(index, yPos, selected);
+		return;
+	}
 	if (mModules) {
 		RenderModule(index, yPos, selected);
 		return;
@@ -510,6 +548,10 @@ void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
 
 void GUIFmList::NotifySelect(size_t index)
 {
+	if (mApps) {
+		Fm_App_Tap(index);
+		return;
+	}
 	if (mModules) {
 		int box = mRenderX + (mChecked && mChecked->GetResource() ? mChecked->GetWidth() + 40 : 130);
 		Fm_Module_Tap(index, mTouchX <= box);

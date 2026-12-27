@@ -29,4 +29,5 @@ std::string Fm_Size_Text(unsigned long long bytes);
 // everything inside a folder; "left" bounds the work of one listing
 unsigned long long Fm_Dir_Size(const std::string& path, long& left);
 std::string Fm_Ext(const std::string& name);   // lower case, empty without one
+void Fm_App_Tap(size_t index);                 // a row of the application list
 #endif

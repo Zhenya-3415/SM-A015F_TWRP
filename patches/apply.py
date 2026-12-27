@@ -1698,6 +1698,18 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('fmx_apps', 'Applications', 'Приложения'),
+        ('fmx_by_name', 'By name', 'По имени'),
+        ('fmx_by_size', 'By size', 'По размеру'),
+        ('fmx_by_date', 'By date', 'По дате'),
+        ('fmx_sys_hidden', 'System: hidden', 'Системные скрыты'),
+        ('fmx_sys_shown', 'System: shown', 'Системные видны'),
+        ('fmx_app_size', 'Size with data', 'Размер с данными'),
+        ('fmx_app_date', 'Installed', 'Установлено'),
+        ('fmx_app_save', 'Save APK', 'Сохранить APK'),
+        ('fmx_app_clear', 'Clear data', 'Стереть данные'),
+        ('fmx_app_revert', 'Remove updates', 'Удалить обновления'),
+        ('fmx_app_revert_note', 'The built-in version stays', 'Останется встроенная версия'),
         ('sort_by_type', 'Type', 'Тип'),
         ('fmx_archive', 'Archive', 'Архив'),
         ('fmx_pack', 'Pack', 'Сжать'),
@@ -2847,6 +2859,165 @@ def sort_bar(s):
                .replace('tw_gui_sort_order=-1', 'tw_gui_sort_order=1'))
     return s[:i] + part + '\t' + by_type + '\n\t\t' + s[j:]
 edit('gui/theme/portrait_hdpi/ui.xml', sort_bar)
+
+# 26. installed applications
+for name in ('twapps.cpp', 'twapps.hpp'):
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "twapps.cpp",'))
+edit('gui/objects.hpp', sub1('void RenderModule(size_t index, int yPos, bool selected);',
+    'void RenderModule(size_t index, int yPos, bool selected);\n\tvoid RenderApp(size_t index, int yPos, bool selected);\n\tbool mApps;'))
+APPS_CPP = r"""
+static void app_show(size_t index)
+{
+	const App& a = Apps_List()[index];
+	char day[32] = "unknown";
+	const time_t when = a.installed / 1000;
+	tm parts;
+	if (a.installed > 0 && localtime_r(&when, &parts))
+		strftime(day, sizeof(day), "%d.%m.%Y %H:%M", &parts);
+	DataManager::SetValue("tw_app_index", (int)index);
+	DataManager::SetValue("tw_app_label", a.label);
+	DataManager::SetValue("tw_app_pkg", a.pkg);
+	DataManager::SetValue("tw_app_size", Fm_Size_Text(a.size));
+	DataManager::SetValue("tw_app_date", day);
+	DataManager::SetValue("tw_app_path", a.path);
+	DataManager::SetValue("tw_app_system", a.system ? 1 : 0);
+	DataManager::SetValue("tw_app_removable", Apps_Removable(a) ? 1 : 0);
+}
+
+static void app_view()
+{
+	Apps_View(DataManager::GetIntValue("tw_app_sort"), DataManager::GetIntValue("tw_app_show_system"));
+	DataManager::SetValue("tw_app_msg", std::to_string(Apps_List().size()));
+	FmList_Changed(true);
+}
+
+void Fm_App_Tap(size_t index)
+{
+	if (index >= Apps_List().size())
+		return;
+	app_show(index);
+	gui_changePage("app_view");
+}
+
+static int fm_app(const std::string& arg)
+{
+	const size_t index = DataManager::GetIntValue("tw_app_index");
+	if (index >= Apps_List().size())
+		return 1;
+	// a copy: deleting rebuilds the list
+	const App a = Apps_List()[index];
+	bool ok = false;
+	if (arg == "appsave") {
+		std::string out;
+		const std::string folder = DataManager::GetStrValue("tw_storage_path") + "/TWRP";
+		mkdir(folder.c_str(), 0775);
+		ok = Apps_Save(a, folder + "/apps", out);
+		if (ok)
+			gui_print("Создано: %s\n", out.c_str());
+	} else if (arg == "appclear") {
+		ok = Apps_Clear(a);
+	} else {
+		ok = Apps_Delete(a);
+		app_view();
+	}
+	sync();
+	gui_print("%s\n", ok ? "Готово" : "Не получилось, подробности в логе");
+	return !ok;
+}
+
+int GUIAction::fmapp(std::string arg)
+{
+	if (arg == "open") {
+		DataManager::SetValue("tw_app_msg", "");
+		if (DataManager::GetIntValue("tw_is_encrypted") && !DataManager::GetIntValue("tw_is_decrypted")) {
+			Apps_Load("");
+			DataManager::SetValue("tw_app_msg", "Раздел /data зашифрован: список недоступен");
+		} else {
+			PartitionManager.Mount_By_Path("/data", false);
+			// system applications lie in other partitions
+			PartitionManager.Mount_By_Path(PartitionManager.Get_Android_Root_Path(), false);
+			PartitionManager.Mount_By_Path("/product", false);
+			PartitionManager.Mount_By_Path("/system_ext", false);
+			const int result = Apps_Load(DataManager::GetStrValue("tw_language") == "ru" ? "ru" : "en");
+			if (result == APPS_OK)
+				app_view();
+			else
+				DataManager::SetValue("tw_app_msg", "Список приложений не читается");
+		}
+		FmList_Changed(true);
+		gui_changePage("apps");
+		return 0;
+	}
+	if (arg == "sort")
+		DataManager::SetValue("tw_app_sort", (DataManager::GetIntValue("tw_app_sort") + 1) % 3);
+	else if (arg == "system")
+		DataManager::SetValue("tw_app_show_system", DataManager::GetIntValue("tw_app_show_system") ? 0 : 1);
+	app_view();
+	return 0;
+}
+"""
+edit('gui/action.cpp', lambda s: '#include <time.h>\n#include "twapps.hpp"\n' + sub1('int GUIAction::fmmulti(std::string arg)',
+    APPS_CPP[1:] + '\nint GUIAction::fmmulti(std::string arg)')(s))
+edit('gui/action.cpp', sub1('if (arg == "arczip" || arg == "arctgz"',
+    'if (arg == "appsave" || arg == "appclear" || arg == "appdelete") {\n\t\tstatus = fm_app(arg);\n\t} else if (arg == "arczip" || arg == "arctgz"'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmmod);', 'ADD_ACTION(fmmod);\n\t\tADD_ACTION(fmapp);'))
+edit('gui/objects.hpp', sub1('int fmmod(std::string arg);', 'int fmmod(std::string arg);\n\tint fmapp(std::string arg);'))
+
+def app_pages(s):
+    def button(label, icon, x, y, actions, cond='', style='main_button_half_height'):
+        return (f'<button style="{style}">{cond}<placement x="{x}" y="{y}"/><text>{label}</text>'
+                f'<icon resource="{icon}"/><actions>{actions}</actions></button>\n')
+    when = lambda var, val: f'<condition var1="{var}" var2="{val}"/>'
+    act = lambda f, v: f'<action function="{f}">{v}</action>'
+    def head(title, sub):
+        return ('<template name="page"/>\n'
+                f'<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{title}</text></text>\n'
+                f'<text style="text_m"><placement x="%col1_x_header%" y="%row4_header_y%"/><text>{sub}</text></text>\n')
+    nav = lambda back: ''.join(f'<action><touch key="{k}"/>{act("page", p)}</action>\n' for k, p in (('back', back), ('home', 'main')))
+    page = '<page name="apps">\n' + head('{@fmx_apps=Applications}', '%tw_app_msg%')
+    for n, label in enumerate(('{@fmx_by_name=By name}', '{@fmx_by_size=By size}', '{@fmx_by_date=By date}')):
+        page += button(label, 'ic_rename', '%indent%', '352', act('fmapp', 'sort'), when('tw_app_sort', n))
+    for n, label in enumerate(('{@fmx_sys_hidden=System: hidden}', '{@fmx_sys_shown=System: shown}')):
+        page += button(label, 'ic_ok', '%center_x%', '352', act('fmapp', 'system'), when('tw_app_show_system', n))
+    page += ('<fmlist style="listbox"><placement x="%indent%" y="556" w="%content_width%" h="1240"/>'
+             '<icon folder="folder" file="file"/><tree dir="%accent_color%" line="#A7A59F"/><data mode="apps"/></fmlist>\n'
+             + nav('advanced') + '</page>\n')
+
+    def run(param, title):
+        return ''.join(act('set', f'{k}={v}') for k, v in (
+            ('tw_back', 'apps'), ('tw_action', 'fm'), ('tw_action_param', param), ('tw_action_text1', title),
+            ('tw_action_text2', ''), ('tw_complete_text1', title), ('tw_has_action2', '0'), ('tw_has_cancel', '0')))
+    def ask(param, title, warning):
+        return (run(param, title) + ''.join(act('set', f'{k}={v}') for k, v in (
+            ('tw_text1', title), ('tw_text2', '%tw_app_label%'), ('tw_text3', warning), ('tw_text4', ''),
+            ('tw_slider_text', '{@swipe_to_confirm=Swipe to Confirm}'))) + act('page', 'confirm_action'))
+    text = lambda y, value: f'<text style="text_m"><placement x="%indent%" y="{y}"/><text>{value}</text></text>\n'
+    page += ('<page name="app_view">\n' + head('%tw_app_label%', '%tw_app_pkg%')
+             + text('420', '{@fmx_app_size=Size with data}: %tw_app_size%')
+             + text('500', '{@fmx_app_date=Installed}: %tw_app_date%')
+             + text('580', '%tw_app_path%')
+             + button('{@fmx_app_save=Save APK}', 'ic_copy', '%indent%', '1192', run('appsave', '{@fmx_app_save=Save APK}') + act('page', 'action_page'))
+             + button('{@fmx_app_clear=Clear data}', 'ic_delete_red', '%center_x%', '1192',
+                      ask('appclear', '{@fmx_app_clear=Clear data}', '{@fmx_forever=This cannot be undone!}'))
+             + button('{@fmx_delete=Delete}', 'ic_delete_red', '%indent%', '1384',
+                      ask('appdelete', '{@fmx_delete=Delete}', '{@fmx_forever=This cannot be undone!}'),
+                      when('tw_app_removable', 1) + when('tw_app_system', 0))
+             # a system application updated from a store goes back to the built in version
+             + button('{@fmx_app_revert=Remove updates}', 'ic_delete_red', '%indent%', '1384',
+                      ask('appdelete', '{@fmx_app_revert=Remove updates}', '{@fmx_app_revert_note=The built-in version stays}'),
+                      when('tw_app_removable', 1) + when('tw_app_system', 1))
+             + nav('apps') + '</page>\n')
+    s = sub1('<page name="filemanageroptions">', page + '\t\t<page name="filemanageroptions">')(s)
+    i = s.index('<page name="advanced">')
+    j = s.index('</page>', i)
+    part = s[i:j]
+    assert part.count('y="1144"') == 1
+    part = part.replace('y="1144"', 'y="1336"')
+    part += button('{@fmx_apps=Applications}', 'ic_open', '%indent%', '1120', act('fmapp', 'open'),
+                   style='main_button_half_height_full_width')
+    return s[:i] + part + s[j:]
+edit('gui/theme/common/portrait.xml', app_pages)
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
