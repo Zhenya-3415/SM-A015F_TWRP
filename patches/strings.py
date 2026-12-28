@@ -37,6 +37,8 @@ STRINGS = [
     ('info_part', 'Partition', 'Раздел'),
     ('info_file', 'File', 'Файл'),
     ('info_unread', 'The file cannot be read', 'Файл не читается'),
+    ('look_noinfo', 'The archive has no valid info.txt (accent=#RRGGBB is needed)', 'В архиве нет верного info.txt (нужна строка accent=#RRGGBB)'),
+    ('look_nofont', 'The archive has no regular.ttf', 'В архиве нет файла regular.ttf'),
     ('fmm_done', 'Done', 'Готово'),
     ('ed_saved', 'Saved', 'Сохранено'),
     ('ed_modified', 'Modified, not saved', 'Изменено, не сохранено'),

@@ -13,8 +13,10 @@ prop() { sed -n "s/^$1=//p" $T/addon.prop | head -n1 | tr -d '\r'; }
 load() {
   [ -f "$ZIP" ] || die "$(t "file not found" "файл не найден")"
   rm -rf $T; mkdir -p $T
-  unzip -p "$ZIP" addon.prop > $T/addon.prop 2>/dev/null
-  [ -s $T/addon.prop ] || die "$(t "no addon.prop in the archive" "в архиве нет addon.prop")"
+  # the description is in info.txt, older add-ons call it addon.prop
+  unzip -p "$ZIP" info.txt > $T/addon.prop 2>/dev/null
+  [ -s $T/addon.prop ] || unzip -p "$ZIP" addon.prop > $T/addon.prop 2>/dev/null
+  [ -s $T/addon.prop ] || die "$(t "no info.txt in the archive" "в архиве нет info.txt")"
   [ "$(prop device)" = a01q ] || die "$(t "this add-on is not for a01q" "аддон не для a01q")"
   ID=$(basename "$ZIP" .zip | tr -c 'A-Za-z0-9._\n-' _)
   PARTS=$(prop partitions | tr ',' ' ')

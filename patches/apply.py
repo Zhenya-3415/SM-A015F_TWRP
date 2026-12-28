@@ -1698,6 +1698,17 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('fmx_dir_card', 'Folder: SD card', 'Папка: SD-карта'),
+        ('fmx_dir_int', 'Folder: internal', 'Папка: в памяти'),
+        ('fmx_t_dark', 'Dark', 'Тёмная'),
+        ('fmx_t_white', 'White', 'Белая'),
+        ('fmx_t_accent', 'Accent', 'Акцентная'),
+        ('fmx_from_folder', 'From folder', 'Из папки'),
+        ('fmx_text_size', 'Text size', 'Размер текста'),
+        ('fmx_size_hint', 'Apply to redraw the screen', '«Применить» перерисует экран'),
+        ('fmx_size_now', 'Size', 'Размер'),
+        ('fmx_by', 'Author', 'Автор'),
+        ('fmx_ver', 'Version', 'Версия'),
         ('fmx_favs', 'Favorites', 'Избранное'),
         ('fmx_view', 'View', 'Вид'),
         ('fmx_view_zip', 'View: ZIP', 'Вид: ZIP'),
@@ -1705,7 +1716,7 @@ for name, en, ru in (
         ('fmx_info', 'Details', 'Сведения'),
         ('fmx_fav_add', 'Add to favorites', 'В избранное'),
         ('fmx_fav_del', 'Remove favorite', 'Из избранного'),
-        ('fmx_all', 'All files', 'Все файлы'),
+        ('fmx_show_all', 'All files', 'Все файлы'),
         ('fmx_only_zip', 'Only ZIP', 'Только ZIP'),
         ('fmx_only_img', 'Only IMG', 'Только IMG'),
         ('fmx_dots_on', 'Hidden: shown', 'Скрытые: видны'),
@@ -3282,7 +3293,7 @@ def fm_more_pages(s):
         ('tw_has_action2', '0'), ('tw_has_cancel', '0'))) + act('page', 'action_page')))
 
     pages = '<page name="fm_view">\n' + head('{@fmx_view=View}')
-    for value, x, y, label in ((0, '%indent%', '%row5_y%', '{@fmx_all=All files}'), (1, '%center_x%', '%row5_y%', '{@fmx_only_zip=Only ZIP}'),
+    for value, x, y, label in ((0, '%indent%', '%row5_y%', '{@fmx_show_all=All files}'), (1, '%center_x%', '%row5_y%', '{@fmx_only_zip=Only ZIP}'),
                                (2, '%indent%', '%row8_y%', '{@fmx_only_img=Only IMG}')):
         for chosen, icon in ((True, 'ic_ok'), (False, 'ic_files')):
             pages += button(x, y, icon, label, act('set', f'tw_fm_filter={value}'), when('tw_fm_filter', value, '=' if chosen else '!='))
@@ -3315,6 +3326,327 @@ def fm_more_pages(s):
                         when('tw_app_disabled', off) + when('tw_app_switch', 1))
     return inside('app_view', extra)
 edit('gui/theme/common/portrait.xml', fm_more_pages)
+
+# 28. the white and the accent theme, themes, fonts and add-ons from the "custom" folder, text size
+for name in ('twlook.cpp', 'twlook.hpp'):
+    shutil.copy(os.path.join(here, 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "twlook.cpp",'))
+
+# every colour, drawn or from a picture, can be changed on the way to the screen
+edit('minuitwrp/include/minuitwrp/minui.h', sub1('void gr_color(unsigned char r, unsigned char g, unsigned char b, unsigned char a);',
+    'void gr_color(unsigned char r, unsigned char g, unsigned char b, unsigned char a);\n'
+    'typedef void (*gr_color_map)(unsigned char* r, unsigned char* g, unsigned char* b);\n'
+    'void gr_set_color_map(gr_color_map map);\ngr_color_map gr_get_color_map();'))
+edit('minuitwrp/graphics.cpp', sub1('void gr_color(unsigned char r, unsigned char g, unsigned char b, unsigned char a)\n{\n',
+    'static gr_color_map color_map = NULL;\n\n'
+    'void gr_set_color_map(gr_color_map map) { color_map = map; }\n'
+    'gr_color_map gr_get_color_map() { return color_map; }\n\n'
+    'void gr_color(unsigned char r, unsigned char g, unsigned char b, unsigned char a)\n{\n'
+    '    if (color_map)\n        color_map(&r, &g, &b);\n'))
+edit('minuitwrp/resources.cpp', sub1('transform_rgb_to_draw(p_row, surface->data + y * width * 4, channels, width);\n    }',
+    'transform_rgb_to_draw(p_row, surface->data + y * width * 4, channels, width);\n    }\n'
+    '    if (gr_get_color_map()) {\n'
+    '        for (size_t at = 0; at < (size_t)width * height * 4; at += 4) {\n'
+    '            unsigned char* p = surface->data + at;\n'
+    '#if defined(RECOVERY_ARGB) || defined(RECOVERY_BGRA) || defined(RECOVERY_ABGR)\n'
+    '            gr_get_color_map()(p + 2, p + 1, p);\n'
+    '#else\n'
+    '            gr_get_color_map()(p, p + 1, p + 2);\n'
+    '#endif\n'
+    '        }\n    }'))
+
+edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");', 'mPersist.SetValue("tw_adb_root", "1");\n'
+     '\tmPersist.SetValue("tw_theme_mode", "0");\n\tmPersist.SetValue("tw_theme_custom", "");\n'
+     '\tmPersist.SetValue("tw_font_zip", "");\n\tmPersist.SetValue("tw_font_size", "100");\n'
+     '\tmPersist.SetValue("tw_custom_internal", "0");'))
+
+# the look: what it is made of, the colours of the theme, the chosen typeface and size
+def look_pages_cpp(s):
+    s = sub1('static std::string current_look()\n{\n\tint percent;\n\treturn std::string(current_palette().key) + " " + gui_font_file("RobotoCondensed-Regular.ttf", &percent);\n}',
+    '''static std::string current_look()
+{
+	int percent;
+	const std::string font = gui_font_file("RobotoCondensed-Regular.ttf", &percent);
+	return std::string(current_palette().key) + " " + font + " " + std::to_string(percent) + " "
+			+ DataManager::GetStrValue("tw_theme_mode") + " " + DataManager::GetStrValue("tw_theme_custom");
+}
+
+static void look_colors()
+{
+	LookColors colors = { DataManager::GetIntValue("tw_theme_mode"), current_palette().accent, "", "", "" };
+	UserTheme theme;
+	if (Theme_From_Setting(DataManager::GetStrValue("tw_theme_custom"), theme))
+		colors = { theme.mode, current_palette().accent, theme.accent, theme.background, theme.card };
+	Look_Setup(colors);
+	gr_set_color_map(Look_Map);
+}''')(s)
+
+    # the size applies to every face, so the choice of the face no longer returns early
+    s = sub1('''	if (file != "RobotoCondensed-Regular.ttf")
+		return file;
+	std::string family''', '''	if (file != "RobotoCondensed-Regular.ttf")
+		return file;
+	int size = DataManager::GetIntValue("tw_font_size");
+	if (size < 70 || size > 130)
+		size = 100;
+	std::string family''')(s)
+    s = sub1('''	if (family != "roboto" && family != "source")''', '''	if (family == "custom") {
+		const std::string user = user_font(weight);
+		if (!user.empty()) {
+			*percent = size;
+			return user;
+		}
+	}
+	if (family != "roboto" && family != "source")''')(s)
+    s = sub1('''	else if (weight == "regular")
+		return file;
+	return "tw_"''', '''	else if (weight == "regular") {
+		*percent = size;
+		return file;
+	}
+	*percent = *percent * size / 100;
+	return "tw_"''')(s)
+    s = sub1('// the chosen typeface stands in for the theme\'s own', '''// a face from a font archive of the "custom" folder, unpacked to /tmp; "" when it
+// cannot be read, for example while the storage is not mounted yet
+static std::string user_font(const std::string& weight)
+{
+	const std::string zip = DataManager::GetStrValue("tw_font_zip");
+	if (zip.empty())
+		return "";
+	// the name tells the archives apart, the font cache goes by the name
+	const std::string stem = "/tmp/tw_user_" + std::to_string(std::hash<std::string>()(zip)) + "_";
+	for (const std::string& face : { weight, std::string("regular") }) {
+		const std::string to = stem + face + ".ttf";
+		if (access(to.c_str(), F_OK) == 0)
+			return to;
+		if (access(zip.c_str(), R_OK) == 0 && Zip_Extract(zip, face + ".ttf", to))
+			return to;
+	}
+	return "";
+}
+
+// the chosen typeface stands in for the theme's own''')(s)
+    s, n = re.subn(r'(int PageSet::Load\(LoadingContext& ctx, const std::string& filename\)\n\{\n)', r'\1\tlook_colors();\n', s)
+    assert n == 1
+    return '#include <unistd.h>\n#include <functional>\n#include "twlook.hpp"\n' + s
+edit('gui/pages.cpp', look_pages_cpp)
+
+edit('gui/resources.cpp', sub1('''		std::string tmpname = "/tmp/" + file;
+		if (ExtractResource''', '''		std::string tmpname = "/tmp/" + file;
+		if (file[0] == '/')
+		{
+			// a font of the user, already unpacked
+			mFont = twrpTruetype::gr_ttf_loadFont(file.c_str(), font_size * percent / 100, dpi);
+			if (!mFont)    // a broken file must not leave the screen without text
+				mFont = twrpTruetype::gr_ttf_loadFont(TWRES "fonts/RobotoCondensed-Regular.ttf", font_size, dpi);
+		}
+		else if (ExtractResource'''))
+
+# the slider can go in steps and then shows a mark for each
+def step_member(s):
+    s, n = re.subn(r'(class GUISliderValue\b.*?)(\n\t[^\n]*\bmShowCurr\b)', r'\1\n\tint mStep; // 0: any value\2', s, count=1, flags=re.S)
+    assert n == 1
+    return s
+edit('gui/objects.hpp', step_member)
+def steps(s):
+    s = sub1('mShowCurr = true;\n', 'mShowCurr = true;\n\tmStep = 0;\n')(s)
+    s = sub1('attr = child->first_attribute("showrange");', 'attr = child->first_attribute("step");\n\t\tif (attr)\n\t\t\tmStep = atoi(attr->value());\n\n\t\tattr = child->first_attribute("showrange");')(s)
+    s = sub1('int newVal = valueFromPct(mValuePct);', '''int newVal = valueFromPct(mValuePct);
+		if (mStep > 0) {
+			newVal = mMin + (newVal - mMin + mStep / 2) / mStep * mStep;
+			newVal = std::min(newVal, mMax);
+			mValuePct = pctFromValue(newVal);
+		}''')(s)
+    return sub1('// slider\n', '''// a mark for every step
+	if (mStep > 0 && mMax > mMin) {
+		gr_color(mLineColor.red, mLineColor.green, mLineColor.blue, mLineColor.alpha);
+		for (int v = mMin; v <= mMax; v += mStep) {
+			const int x = mLineX + mSliderW / 2 + (v - mMin) * (mLineW - mSliderW) / (mMax - mMin);
+			gr_fill(x - 2, mLineY - mSliderH / 2, 4, mSliderH);
+		}
+	}
+
+	// slider
+''')(s)
+edit('gui/slidervalue.cpp', steps)
+
+# folders chosen by a button are read anew, like the one of the file manager
+def watched(s):
+    s = sub1('if (mPathVar == "tw_file_location1" && !updateFileList',
+             'if ((mPathVar == "tw_file_location1" || mPathVar == "tw_addon_dir" || mPathVar == "tw_look_dir")\n\t\t\t&& !updateFileList')(s)
+    return sub1('if (manager)\n\t\tmShown', 'if (manager || mPathVar == "tw_addon_dir" || mPathVar == "tw_look_dir")\n\t\tmShown')(s)
+edit('gui/fileselector.cpp', watched)
+
+LOOK_CPP = r"""
+// "custom" on the card while one is in, unless the settings say otherwise
+static std::string custom_folder(const std::string& kind)
+{
+	std::string root;
+	if (!DataManager::GetIntValue("tw_custom_internal")) {
+		TWPartition* card = PartitionManager.Find_Partition_By_Path("/external_sd");
+		if (card && card->Mount(false))
+			root = "/external_sd";
+	}
+	DataManager::SetValue("tw_custom_card", root.empty() ? 0 : 1);
+	if (root.empty()) {
+		PartitionManager.Mount_By_Path("/data", false);
+		root = "/sdcard";
+	}
+	root += "/custom";
+	mkdir(root.c_str(), 0775);
+	for (const char* name : { "themes", "fonts", "addons" })
+		mkdir((root + "/" + name).c_str(), 0775);
+	return root + "/" + kind;
+}
+
+static std::string look_info(const std::string& zip)
+{
+	std::string text;
+	if (!Zip_Read(zip, "info.txt", text, 65536))
+		Zip_Read(zip, "addon.prop", text, 65536);
+	return text;
+}
+
+int GUIAction::fmlook(std::string arg)
+{
+	if (arg == "addons") {
+		DataManager::SetValue("tw_addon_dir", custom_folder("addons"));
+		gui_changePage("addons");
+	} else if (arg == "themes" || arg == "fonts") {
+		DataManager::SetValue("tw_look_kind", arg);
+		DataManager::SetValue("tw_look_dir", custom_folder(arg));
+		DataManager::SetValue("tw_look_zip", "");
+		gui_changePage("look_list");
+	} else if (arg == "where") {
+		DataManager::SetValue("tw_custom_internal", DataManager::GetIntValue("tw_custom_internal") ? 0 : 1);
+		DataManager::Flush();
+		const std::string addons = custom_folder("addons");
+		DataManager::SetValue("tw_addon_dir", addons);
+	} else if (arg == "view") {
+		const std::string zip = DataManager::GetStrValue("tw_look_zip");
+		if (zip.empty())
+			return 0;
+		DataManager::SetValue("tw_look_sel", zip);
+		DataManager::SetValue("tw_look_zip", "");
+		std::map<std::string, std::string> info = Info_Parse(look_info(zip));
+		std::string name = info["name"];
+		if (name.empty())
+			name = zip.substr(zip.find_last_of('/') + 1);
+		DataManager::SetValue("tw_look_name", name);
+		DataManager::SetValue("tw_look_author", info["author"]);
+		DataManager::SetValue("tw_look_version", info["version"]);
+		DataManager::SetValue("tw_look_desc", info["description"]);
+		bool ok;
+		std::string note;
+		if (DataManager::GetStrValue("tw_look_kind") == "themes") {
+			UserTheme theme;
+			ok = Theme_From_Info(info, theme);
+			if (!ok)
+				note = "В архиве нет верного info.txt (нужна строка accent=#RRGGBB)";
+		} else {
+			const std::string probe = "/tmp/tw_probe.ttf";
+			ok = Zip_Extract(zip, "regular.ttf", probe);
+			unlink(probe.c_str());
+			if (!ok)
+				note = "В архиве нет файла regular.ttf";
+		}
+		DataManager::SetValue("tw_look_ok", ok ? 1 : 0);
+		DataManager::SetValue("tw_look_note", note);
+		gui_changePage("look_view");
+	} else if (arg == "apply") {
+		const std::string zip = DataManager::GetStrValue("tw_look_sel");
+		if (DataManager::GetStrValue("tw_look_kind") == "themes") {
+			UserTheme theme;
+			if (!Theme_From_Info(Info_Parse(look_info(zip)), theme))
+				return 0;
+			DataManager::SetValue("tw_theme_custom", Theme_To_Setting(theme));
+		} else {
+			DataManager::SetValue("tw_font", "custom");
+			DataManager::SetValue("tw_font_zip", zip);
+		}
+		DataManager::Flush();
+		PageManager::RequestReload();
+	}
+	return 0;
+}
+"""
+edit('gui/action.cpp', lambda s: '#include "twlook.hpp"\n' + sub1('static void fm_fav_check()', LOOK_CPP[1:] + '\nstatic void fm_fav_check()')(s))
+edit('gui/action.cpp', sub1('ADD_ACTION(fminfo);', 'ADD_ACTION(fminfo);\n\t\tADD_ACTION(fmlook);'))
+edit('gui/objects.hpp', sub1('int fminfo(std::string arg);', 'int fminfo(std::string arg);\n\tint fmlook(std::string arg);'))
+
+def look_xml(s):
+    def button(x, y, icon, label, actions, cond='', style='main_button_half_height'):
+        return (f'<button style="{style}">{cond}<placement x="{x}" y="{y}"/><text>{label}</text>'
+                f'<icon resource="{icon}"/><actions>{actions}</actions></button>\n')
+    when = lambda var, val, op='=': f'<condition var1="{var}" op="{op}" var2="{val}"/>'
+    act = lambda f, v: f'<action function="{f}">{v}</action>'
+    def head(title, sub=''):
+        return ('<template name="page"/>\n'
+                f'<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{title}</text></text>\n'
+                + (f'<text style="text_m"><placement x="%col1_x_header%" y="%row4_header_y%"/><text>{sub}</text></text>\n' if sub else ''))
+    nav = lambda back: ''.join(f'<action><touch key="{k}"/>{act("page", p)}</action>\n' for k, p in (('back', back), ('home', 'main')))
+    text = lambda y, value: f'<text style="text_m"><placement x="%indent%" y="{y}"/><text>{value}</text></text>\n'
+    def inside(page, extra):
+        i = s.index(f'<page name="{page}">')
+        j = s.index('</page>', i)
+        return s[:j] + extra + s[j:]
+
+    # add-ons come from custom/addons
+    s = sub1('<action function="page">addons</action>\n', '<action function="fmlook">addons</action>\n')(s)
+    i = s.index('<page name="addons">')
+    j = s.index('</page>', i)
+    part = s[i:j]
+    part, n = re.subn(r'<button style="main_button_half_height"><placement x="%(?:indent|center_x)%" y="%row21a_y%"/>.*?</button>\n', '', part, flags=re.S)
+    assert n == 2, n
+    part = sub1('default="/external_sd/usr_addons"', 'default="/sdcard/custom/addons"')(part)
+    for internal, label in ((0, '{@fmx_dir_card=Folder: SD card}'), (1, '{@fmx_dir_int=Folder: internal}')):
+        part += button('%indent%', '%row21a_y%', 'ic_storage', label, act('fmlook', 'where'), when('tw_custom_internal', internal))
+    s = s[:i] + part + s[j:]
+
+    extra = ''
+    for internal, label in ((0, '{@fmx_dir_card=Folder: SD card}'), (1, '{@fmx_dir_int=Folder: internal}')):
+        extra += button('%center_x%', '%row18a_y%', 'ic_storage', label, act('fmlook', 'where'), when('tw_custom_internal', internal))
+    s = inside('settings', extra)
+
+    # a built-in colour or mode takes the place of a theme from the folder
+    i = s.index('<page name="settings_palette">')
+    j = s.index('</page>', i)
+    part = s[i:j]
+    part, n = re.subn(r'<action function="setpalette"/>', act('set', 'tw_theme_custom=') + '<action function="setpalette"/>', part)
+    assert n >= 2
+    for mode, x, y, label in ((0, '%indent%', '%row14_y%', '{@fmx_t_dark=Dark}'), (1, '%center_x%', '%row14_y%', '{@fmx_t_white=White}'),
+                              (2, '%indent%', '%row17_y%', '{@fmx_t_accent=Accent}')):
+        for chosen, icon in ((True, 'ic_ok'), (False, 'ic_palette')):
+            part += button(x, y, icon, label, act('set', f'tw_theme_mode={mode}') + act('set', 'tw_theme_custom=') + act('setpalette', ''),
+                           when('tw_theme_mode', mode, '=' if chosen else '!='))
+    part += button('%center_x%', '%row17_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'themes'))
+    s = s[:i] + part + s[j:]
+
+    extra = button('%indent%', '%row11_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'fonts'))
+    extra += button('%center_x%', '%row11_y%', 'ic_resize', '{@fmx_text_size=Text size}', act('page', 'settings_size'))
+    s = inside('settings_font', extra)
+
+    pages = ('<page name="settings_size">\n' + head('{@fmx_text_size=Text size}', '{@fmx_size_hint=Apply to redraw the screen}')
+             + '<slidervalue><placement x="%indent%" y="%row5_y%" w="%content_width%"/>'
+               '<text>{@fmx_size_now=Size}: %tw_font_size%%</text>'
+               '<data variable="tw_font_size" min="80" max="125" step="5" showcurr="0" changeondrag="1"/></slidervalue>\n'
+             + button('%center_x%', '%row21a_y%', 'ic_apply', '{@fmx_apply=Apply}', act('setpalette', ''))
+             + button('%indent%', '%row21a_y%', 'ic_defaults', '100%', act('set', 'tw_font_size=100') + act('setpalette', ''))
+             + nav('settings_font') + '</page>\n')
+    pages += ('<page name="look_list">\n' + head('{@fmx_from_folder=From folder}', '%tw_look_dir%')
+              + '<fileselector style="fileselector"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1300"/>'
+                '<filter folders="0" files="1" nav="0" extn=".zip"/><path name="tw_look_dir" default="/sdcard/custom/themes"/>'
+                '<data name="tw_look_zip"/><selection name="tw_look_file"/></fileselector>\n'
+              + f'<action><condition var1="tw_look_zip" op="modified"/>{act("fmlook", "view")}</action>\n'
+              + f'<action><touch key="back"/>{act("page", "settings")}</action>\n<action><touch key="home"/>{act("page", "main")}</action>\n</page>\n')
+    pages += ('<page name="look_view">\n' + head('%tw_look_name%')
+              + text(350, '{@fmx_by=Author}: %tw_look_author%') + text(420, '{@fmx_ver=Version}: %tw_look_version%')
+              + text(500, '%tw_look_desc%') + text(640, '%tw_look_note%')
+              + button('%center_x%', '%row21a_y%', 'ic_apply', '{@fmx_apply=Apply}', act('fmlook', 'apply'), when('tw_look_ok', 1))
+              + nav('look_list') + '</page>\n')
+    return sub1('<page name="settings_font">', pages + '\t\t<page name="settings_font">')(s)
+edit('gui/theme/common/portrait.xml', look_xml)
+used_icons.update(('ic_storage', 'ic_resize', 'ic_defaults'))
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
