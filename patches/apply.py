@@ -2786,10 +2786,10 @@ def font_pages(s):
     page += choice('%indent%', '%row5_y%', 'tw_font', 'condensed', '{@fmx_font_cond=Narrow}')
     page += choice('%center_x%', '%row5_y%', 'tw_font', 'roboto', 'Roboto')
     page += choice('%indent%', '%row8_y%', 'tw_font', 'source', 'Source Sans')
-    page += choice('%indent%', '%row14_y%', 'tw_font_weight', 'light', '{@fmx_w_light=Light}')
-    page += choice('%center_x%', '%row14_y%', 'tw_font_weight', 'regular', '{@fmx_w_regular=Regular}')
-    page += choice('%indent%', '%row17_y%', 'tw_font_weight', 'medium', '{@fmx_w_medium=Medium}')
-    page += choice('%center_x%', '%row17_y%', 'tw_font_weight', 'bold', '{@fmx_w_bold=Bold}')
+    page += choice('%indent%', '%row11_y%', 'tw_font_weight', 'light', '{@fmx_w_light=Light}')
+    page += choice('%center_x%', '%row11_y%', 'tw_font_weight', 'regular', '{@fmx_w_regular=Regular}')
+    page += choice('%indent%', '%row14_y%', 'tw_font_weight', 'medium', '{@fmx_w_medium=Medium}')
+    page += choice('%center_x%', '%row14_y%', 'tw_font_weight', 'bold', '{@fmx_w_bold=Bold}')
     page += ''.join(f'<action><touch key="{k}"/><action function="page">{p}</action></action>\n'
                     for k, p in (('back', 'settings'), ('home', 'main')))
     return s.replace('<page name="settings">', page + '</page>\n\t\t<page name="settings">', 1)
@@ -3065,8 +3065,7 @@ def app_pages(s):
     part = s[i:j]
     assert part.count('y="1144"') == 1
     part = part.replace('y="1144"', 'y="1336"')
-    part += button('{@fmx_apps=Applications}', 'ic_open', '%indent%', '1120', act('fmapp', 'open'),
-                   style='main_button_half_height_full_width')
+    part += button('{@fmx_apps=Applications}', 'ic_open', '%indent%', '1120', act('fmapp', 'open'))
     return s[:i] + part + s[j:]
 edit('gui/theme/common/portrait.xml', app_pages)
 
@@ -3642,8 +3641,8 @@ def look_xml(s):
     part += button('%center_x%', '%row17_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'themes'))
     s = s[:i] + part + s[j:]
 
-    extra = button('%indent%', '%row11_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'fonts'))
-    extra += button('%center_x%', '%row11_y%', 'ic_resize', '{@fmx_text_size=Text size}', act('page', 'settings_size'))
+    extra = button('%center_x%', '%row8_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'fonts'))
+    extra += button('%indent%', '%row17_y%', 'ic_resize', '{@fmx_text_size=Text size}', act('page', 'settings_size'))
     s = inside('settings_font', extra)
 
     pages = ('<page name="settings_size">\n' + head('{@fmx_text_size=Text size}', '{@fmx_size_hint=Apply to redraw the screen}')
@@ -3884,6 +3883,112 @@ def appearance(s):
     return sub1('<page name="settings_font">', pages + '\t\t<page name="settings_font">')(s)
 edit('gui/theme/common/portrait.xml', appearance)
 used_icons.update(('ic_clock', 'ic_image', 'ic_palette', 'ic_lock', 'ic_language'))
+
+# 30. buttons stand in two even columns, also when some of them are hidden
+shutil.copy(os.path.join(here, 'files', 'gui', 'twgrid.hpp'), os.path.join(R, 'gui', 'twgrid.hpp'))
+def move_member(s):
+    i = s.index('class GUIButton : ')
+    j = s.index('virtual int NotifyTouch(TOUCH_STATE state, int x, int y);', i)
+    return s[:i] + s[i:j] + 'void MoveTo(int x, int y);\n\tvoid GridPos(int& x, int& y) { x = mRenderX; y = mRenderY; }\n\n\t' + s[j:]
+edit('gui/objects.hpp', move_member)
+edit('gui/button.cpp', sub1('int GUIButton::SetRenderPos(int x, int y, int w, int h)\n{', r"""// the whole button, with the picture, the icon, the label and the touch area
+void GUIButton::MoveTo(int x, int y)
+{
+	const int dx = x - mRenderX, dy = y - mRenderY;
+	mRenderX = x;
+	mRenderY = y;
+	mIconX += dx;
+	mIconY += dy;
+	mTextX += dx;
+	mTextY += dy;
+	if (mButtonImg)
+		mButtonImg->SetRenderPos(x, y);
+	if (mButtonLabel)
+		mButtonLabel->SetRenderPos(mTextX, mTextY);
+	SetActionPos(x, y, mRenderW, mRenderH);
+	if (mAction)
+		mAction->SetActionPos(x, y, mRenderW, mRenderH);
+}
+
+int GUIButton::SetRenderPos(int x, int y, int w, int h)
+{"""))
+
+edit('gui/pages.hpp', sub1('std::vector<InputObject*> mInputs;', 'std::vector<InputObject*> mInputs;\n'
+     '\tstd::vector<std::pair<GUIButton*, GridItem> > mGrid; // the buttons of the two columns\n\tbool Reflow();'))
+edit('gui/pages.hpp', sub1('class Page\n{', '#include "twgrid.hpp"\nclass GUIButton;\n\nclass Page\n{'))
+edit('gui/pages.cpp', sub1('''			GUIButton* element = new GUIButton(child);
+			mObjects.push_back(element);''', '''			GUIButton* element = new GUIButton(child);
+			xml_attribute<>* style = child->first_attribute("style");
+			if (style && (!strcmp(style->value(), "main_button") || !strcmp(style->value(), "main_button_half_height"))) {
+				GridItem item = GridItem();
+				element->GridPos(item.x, item.y);
+				mGrid.push_back(std::make_pair(element, item));
+			}
+			mObjects.push_back(element);'''))
+edit('gui/pages.cpp', sub1('int Page::Render(void)\n{\n', r"""// true when a button has moved
+bool Page::Reflow()
+{
+	std::vector<GridItem> items;
+	for (auto& g : mGrid) {
+		g.second.visible = g.first->isConditionTrue();
+		items.push_back(g.second);
+	}
+	Grid_Layout(items, gr_fb_width() / 2);
+	bool moved = false;
+	for (size_t i = 0; i < mGrid.size(); i++) {
+		int x, y;
+		mGrid[i].first->GridPos(x, y);
+		if (x != items[i].to_x || y != items[i].to_y) {
+			mGrid[i].first->MoveTo(items[i].to_x, items[i].to_y);
+			moved = true;
+		}
+	}
+	return moved;
+}
+
+int Page::Render(void)
+{
+	Reflow();
+"""))
+edit('gui/pages.cpp', sub1('int Page::Update(void)\n{\n\tint retCode = 0;', 'int Page::Update(void)\n{\n\tint retCode = Reflow() ? 2 : 0;'))
+
+def even_pages(s):
+    def span(name):
+        i = s.index(f'<page name="{name}">')
+        return i, s.index('</page>', i)
+    def take(name, label):
+        nonlocal s
+        i, j = span(name)
+        found = [m for m in re.finditer(r'<button style="main_button_half_height">.*?</button>\n?', s[i:j], re.S) if label in m.group(0)]
+        assert found, (name, label)
+        part = s[i:j]
+        for m in reversed(found):
+            part = part[:m.start()] + part[m.end():]
+        s = s[:i] + part + s[j:]
+        return ''.join(m.group(0) for m in found)
+    def at(buttons, x, y):
+        return re.sub(r'<placement x="[^"]*" y="[^"]*"/>', f'<placement x="{x}" y="{y}"/>', buttons)
+    def put(name, buttons):
+        nonlocal s
+        i, j = span(name)
+        s = s[:j] + buttons + s[j:]
+
+    # the settings had a fifth button on top of "Restore defaults"
+    bar = take('settings', '{@fmx_statusbar=')
+    lock_view = take('settings_look', '{@fmx_lockview=')
+    size = take('settings_look', '{@fmx_text_size=')
+    splash = take('settings_look', '{@fmx_splash=')
+    put('settings_look', at(size, '%indent%', '%row8_y%') + at(splash, '%center_x%', '%row8_y%')
+        + at(lock_view, '%indent%', '%row11_y%') + at(bar, '%center_x%', '%row11_y%'))
+    i, j = span('settings_bar')
+    s = s[:i] + s[i:j].replace('<action function="page">settings</action>', '<action function="page">settings_look</action>') + s[j:]
+
+    clock = take('settings_bar', 'tw_sb_clock')
+    cpu = take('settings_bar', 'tw_sb_cpu')
+    batt = take('settings_bar', 'tw_sb_batt')
+    put('settings_bar', at(clock, '%indent%', '%row5_y%') + at(cpu, '%center_x%', '%row5_y%') + at(batt, '%indent%', '%row8_y%'))
+    return s
+edit('gui/theme/common/portrait.xml', even_pages)
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
