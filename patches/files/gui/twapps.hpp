@@ -9,6 +9,7 @@ struct App {
 	bool system;
 	long long installed;                   // milliseconds since 1970, 0: not known
 	unsigned long long size;               // the apk and the data
+	bool disabled;                         // switched off for the owner of the phone
 };
 
 enum { APPS_OK, APPS_LOCKED, APPS_UNREADABLE };
@@ -20,5 +21,7 @@ bool Apps_Removable(const App& a);
 bool Apps_Save(const App& a, const std::string& folder, std::string& out);
 bool Apps_Clear(const App& a);
 bool Apps_Delete(const App& a);
+// switches off or on; returns a STATE_ value of twstate.hpp
+int Apps_Enable(const std::string& pkg, bool enable);
 void Apps_Root(const std::string& prefix); // for tests on a computer
 #endif

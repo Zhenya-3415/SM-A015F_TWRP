@@ -1698,6 +1698,26 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('fmx_favs', 'Favorites', 'Избранное'),
+        ('fmx_view', 'View', 'Вид'),
+        ('fmx_view_zip', 'View: ZIP', 'Вид: ZIP'),
+        ('fmx_view_img', 'View: IMG', 'Вид: IMG'),
+        ('fmx_info', 'Details', 'Сведения'),
+        ('fmx_fav_add', 'Add to favorites', 'В избранное'),
+        ('fmx_fav_del', 'Remove favorite', 'Из избранного'),
+        ('fmx_all', 'All files', 'Все файлы'),
+        ('fmx_only_zip', 'Only ZIP', 'Только ZIP'),
+        ('fmx_only_img', 'Only IMG', 'Только IMG'),
+        ('fmx_dots_on', 'Hidden: shown', 'Скрытые: видны'),
+        ('fmx_dots_off', 'Hidden: hidden', 'Скрытые: спрятаны'),
+        ('fmx_i_type', 'Type', 'Тип'),
+        ('fmx_i_size', 'Size', 'Размер'),
+        ('fmx_i_time', 'Changed', 'Изменён'),
+        ('fmx_i_mode', 'Permissions', 'Права'),
+        ('fmx_i_owner', 'Owner', 'Владелец'),
+        ('fmx_sums', 'Checksums', 'Контрольные суммы'),
+        ('fmx_app_off', 'Disable', 'Выключить'),
+        ('fmx_app_on', 'Enable', 'Включить'),
         ('fmx_apps', 'Applications', 'Приложения'),
         ('fmx_by_name', 'By name', 'По имени'),
         ('fmx_by_size', 'By size', 'По размеру'),
@@ -2758,11 +2778,11 @@ edit('gui/action.cpp', lambda s: '#include "twarc.hpp"\n' + sub1('int GUIAction:
 	std::string out;
 	gui_print("Подождите, это может занять время\n");
 	const int result = arg == "unpack" ? Arc_Unpack(paths.empty() ? "" : paths[0], out)
-			: Arc_Pack(paths, arg == "arczip", out);
+			: Arc_Pack(paths, arg == "arczip" ? ARC_ZIP : arg == "arctar" ? ARC_TAR : ARC_TGZ, out);
 	if (result == ARC_OK)
 		gui_print("Создано: %s\n", out.c_str());
 	else if (result == ARC_NOT_ARCHIVE)
-		gui_print("Это не архив zip или tar\n");
+		gui_print("Это не архив\n");
 	else if (result == ARC_NO_TOOL)
 		gui_print("В этой сборке нет нужной программы, попробуйте TAR.GZ\n");
 	else
@@ -2772,7 +2792,7 @@ edit('gui/action.cpp', lambda s: '#include "twarc.hpp"\n' + sub1('int GUIAction:
 
 int GUIAction::fmmulti(std::string arg)""")(s))
 edit('gui/action.cpp', sub1('if (arg == "multi") {\n\t\tstatus = fm_multi();',
-    'if (arg == "arczip" || arg == "arctgz" || arg == "unpack") {\n\t\tstatus = fm_archive(arg);\n\t} else if (arg == "multi") {\n\t\tstatus = fm_multi();'))
+    'if (arg == "arczip" || arg == "arctgz" || arg == "arctar" || arg == "unpack") {\n\t\tstatus = fm_archive(arg);\n\t} else if (arg == "multi") {\n\t\tstatus = fm_multi();'))
 edit('gui/action.cpp', sub1('if (arg.compare("delete") == 0) {\n\t\t\tgui_changePage("fm_multi_delete");',
     'if (arg == "archive") {\n\t\t\tDataManager::SetValue("tw_fm_arc_multi", 1);\n\t\t\tgui_changePage("fm_archive");\n\t\t} else if (arg.compare("delete") == 0) {\n\t\t\tgui_changePage("fm_multi_delete");'))
 
@@ -3018,6 +3038,283 @@ def app_pages(s):
                    style='main_button_half_height_full_width')
     return s[:i] + part + s[j:]
 edit('gui/theme/common/portrait.xml', app_pages)
+
+# 27. favourite folders, what the file manager shows, details and checksums, apps off and on
+for name in ('twinfo.cpp', 'twinfo.hpp', 'twstate.cpp', 'twstate.hpp'):
+    shutil.copy(os.path.join(here, 'files', 'gui', name), os.path.join(R, 'gui', name))
+edit('gui/Android.bp', sub1('"listbox.cpp",', '"listbox.cpp",\n        "twinfo.cpp",\n        "twstate.cpp",'))
+edit('gui/Android.bp', sub1('"libziparchive"\n', '"libziparchive",\n        "libcrypto",\n        "liblz4",\n        "libz"\n'))
+edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");', 'mPersist.SetValue("tw_adb_root", "1");\n'
+     '\tmPersist.SetValue("tw_fm_hide", "0");\n\tmPersist.SetValue("tw_fm_filter", "0");\n\tmPersist.SetValue("tw_fm_fav", "");'))
+
+# the list follows the choice of what to show, and a folder chosen elsewhere
+edit('gui/objects.hpp', sub1('int mShowNavFolders; // indicates',
+     'std::string mShown; // what the file manager list was last read with\n\tint mShowNavFolders; // indicates'))
+edit('gui/fileselector.cpp', sub1('int GUIFileSelector::Update(void)\n{', r"""static std::string fm_view_state(const std::string& folder)
+{
+	return folder + "\n" + DataManager::GetStrValue("tw_fm_hide") + DataManager::GetStrValue("tw_fm_filter");
+}
+
+int GUIFileSelector::Update(void)
+{"""))
+edit('gui/fileselector.cpp', sub1('GUIScrollList::Update();\n', r"""GUIScrollList::Update();
+
+	if (mPathVar == "tw_file_location1" && !updateFileList
+			&& fm_view_state(DataManager::GetStrValue(mPathVar)) != mShown) {
+		SetVisibleListLocation(0);
+		updateFileList = true;
+	}
+"""))
+edit('gui/fileselector.cpp', sub1('d = opendir(folder.c_str());\n\tif (d == NULL) {',
+    'const bool manager = mPathVar == "tw_file_location1";\n'
+    '\tconst bool hide = manager && DataManager::GetIntValue("tw_fm_hide");\n'
+    '\tconst int filter = manager ? DataManager::GetIntValue("tw_fm_filter") : VIEW_ALL;\n'
+    '\tif (manager)\n\t\tmShown = fm_view_state(folder);\n\n'
+    '\td = opendir(folder.c_str());\n\tif (d == NULL) {'))
+edit('gui/fileselector.cpp', sub1('if (data.fileType == DT_DIR) {\n',
+    'if (!View_Shows(data.fileName, data.fileType == DT_DIR, hide, filter))\n\t\t\tcontinue;\n\t\tif (data.fileType == DT_DIR) {\n'))
+edit('gui/fileselector.cpp', lambda s: '#include "twinfo.hpp"\n' + s)
+
+edit('gui/fmlist.cpp', sub1('if (n == "." || n == "..")\n\t\t\t\tcontinue;',
+    'if (n == "." || n == ".." || !View_Shows(n, true, DataManager::GetIntValue("tw_fm_hide"), VIEW_ALL))\n\t\t\t\tcontinue;'))
+edit('gui/objects.hpp', sub1('bool mApps;', 'bool mApps;\n\tbool mFav;\n\tvoid RenderFav(size_t index, int yPos, bool selected);'))
+edit('gui/fmlist.cpp', sub1('mSelect = mModules = mApps = false;', 'mSelect = mModules = mApps = mFav = false;'))
+edit('gui/fmlist.cpp', sub1('mApps = mode == "apps";', 'mApps = mode == "apps";\n\t\tmFav = mode == "favourites";'))
+edit('gui/fmlist.cpp', sub1('if (!mSelect && !mModules && !mApps)', 'if (!mSelect && !mModules && !mApps && !mFav)'))
+edit('gui/fmlist.cpp', sub1('size_t GUIFmList::GetItemCount()\n{\n',
+    'size_t GUIFmList::GetItemCount()\n{\n\tif (mFav)\n\t\treturn Fav_List(DataManager::GetStrValue("tw_fm_fav")).size();\n'))
+edit('gui/fmlist.cpp', sub1('void GUIFmList::RenderItem(size_t index, int yPos, bool selected)\n{\n', r"""void GUIFmList::RenderItem(size_t index, int yPos, bool selected)
+{
+	if (mFav) {
+		RenderFav(index, yPos, selected);
+		return;
+	}
+"""))
+edit('gui/fmlist.cpp', sub1('void GUIFmList::NotifySelect(size_t index)\n{\n', r"""void GUIFmList::NotifySelect(size_t index)
+{
+	if (mFav) {
+		std::vector<std::string> paths = Fav_List(DataManager::GetStrValue("tw_fm_fav"));
+		if (index >= paths.size())
+			return;
+		struct stat st;
+		if (stat(paths[index].c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+			DataManager::SetValue("tw_file_location1", paths[index]);
+			gui_changePage("filemanagerlist");
+		} else {
+			// a folder that is gone leaves the list
+			DataManager::SetValue("tw_fm_fav", Fav_Toggle(DataManager::GetStrValue("tw_fm_fav"), paths[index]));
+			DataManager::SetValue("tw_fm_fav_msg", "Папки больше нет, она убрана из избранного");
+			FmList_Changed(true);
+		}
+		return;
+	}
+"""))
+edit('gui/fmlist.cpp', sub1('// an application: its name, then what the list is sorted by', r"""void GUIFmList::RenderFav(size_t index, int yPos, bool selected)
+{
+	std::vector<std::string> paths = Fav_List(DataManager::GetStrValue("tw_fm_fav"));
+	if (index >= paths.size())
+		return;
+	if (selected && hasHighlightColor) {
+		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
+		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
+	}
+	const int middle = yPos + actualItemHeight / 2;
+	int x = mRenderX + 8;
+	if (mFolderIcon && mFolderIcon->GetResource()) {
+		gr_blit(mFolderIcon->GetResource(), 0, 0, mFolderIcon->GetWidth(), mFolderIcon->GetHeight(), x, middle - mFolderIcon->GetHeight() / 2);
+		x += mFolderIcon->GetWidth() + 20;
+	}
+	gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
+	if (mFont && mFont->GetResource())
+		gr_textEx_scaleW(x, middle, paths[index].c_str(), mFont->GetResource(), mRenderX + mRenderW - x, TEXT_ONLY_RIGHT, 0);
+}
+
+// an application: its name, then what the list is sorted by"""))
+edit('gui/fmlist.cpp', sub1('gr_textEx_scaleW(mRenderX + 8, middle, a.label.c_str(),',
+    'const std::string name = a.disabled ? a.label + " (" + "выключено" + ")" : a.label;\n'
+    '\tgr_textEx_scaleW(mRenderX + 8, middle, name.c_str(),'))
+edit('gui/fmlist.cpp', lambda s: '#include "twinfo.hpp"\n' + s)
+
+INFO_CPP = r"""
+static void fm_fav_check()
+{
+	DataManager::SetValue("tw_fm_fav_on",
+			Fav_Has(DataManager::GetStrValue("tw_fm_fav"), DataManager::GetStrValue("tw_filename1")) ? 1 : 0);
+}
+
+int GUIAction::fmfav(std::string arg)
+{
+	if (arg == "open") {
+		DataManager::SetValue("tw_fm_fav_msg", "");
+		FmList_Changed(true);
+		gui_changePage("fm_favs");
+		return 0;
+	}
+	if (arg == "toggle") {
+		DataManager::SetValue("tw_fm_fav", Fav_Toggle(DataManager::GetStrValue("tw_fm_fav"),
+				DataManager::GetStrValue("tw_filename1")));
+		DataManager::Flush();
+	}
+	fm_fav_check();
+	return 0;
+}
+
+int GUIAction::fminfo(std::string arg __unused)
+{
+	const std::string path = DataManager::GetStrValue("tw_filename1");
+	FileInfo info;
+	const bool known = Info_Get(path, info);
+	std::string type = "?", size = "?";
+	if (known && info.type == 'd') {
+		long left = 200000;
+		const unsigned long long bytes = Fm_Dir_Size(path, left);
+		type = "Папка";
+		// not everything was counted
+		size = (left > 0 ? "" : "> ") + Fm_Size_Text(bytes);
+	} else if (known && info.type != '?') {
+		type = info.type == 'b' ? "Раздел" : "Файл";
+		size = Fm_Size_Text(info.size) + " (" + std::to_string(info.size) + ")";
+	}
+	DataManager::SetValue("tw_fm_i_type", type);
+	DataManager::SetValue("tw_fm_i_size", size);
+	DataManager::SetValue("tw_fm_i_time", known ? info.modified : "?");
+	DataManager::SetValue("tw_fm_i_mode", known ? info.mode : "?");
+	DataManager::SetValue("tw_fm_i_owner", known ? info.owner : "?");
+	DataManager::SetValue("tw_fm_i_context", known && !info.context.empty() ? info.context : "?");
+	DataManager::SetValue("tw_fm_i_link", known && !info.link.empty() ? "-> " + info.link : "");
+	DataManager::SetValue("tw_fm_i_hash", known && (info.type == 'f' || info.type == 'b') ? 1 : 0);
+	for (const char* v : { "tw_fm_md5", "tw_fm_sha1", "tw_fm_sha256a", "tw_fm_sha256b" })
+		DataManager::SetValue(v, "");
+	gui_changePage("fm_info");
+	return 0;
+}
+
+static int fm_hash()
+{
+	std::string md5, sha1, sha256;
+	gui_print("Подождите, это может занять время\n");
+	DataManager::SetProgress(0);
+	const bool ok = Info_Hash(DataManager::GetStrValue("tw_filename1"), md5, sha1, sha256,
+			[](float part) { DataManager::SetProgress(part); });
+	if (!ok) {
+		gui_print("Файл не читается\n");
+		return 1;
+	}
+	DataManager::SetValue("tw_fm_md5", md5);
+	DataManager::SetValue("tw_fm_sha1", sha1);
+	// too long for one line of the screen
+	DataManager::SetValue("tw_fm_sha256a", sha256.substr(0, 32));
+	DataManager::SetValue("tw_fm_sha256b", sha256.substr(32));
+	gui_print("MD5: %s\nSHA-1: %s\nSHA-256: %s\n", md5.c_str(), sha1.c_str(), sha256.c_str());
+	return 0;
+}
+"""
+edit('gui/action.cpp', lambda s: '#include "twinfo.hpp"\n#include "twstate.hpp"\n' + sub1('static int fm_app(const std::string& arg)',
+    INFO_CPP[1:] + '\nstatic int fm_app(const std::string& arg)')(s))
+edit('gui/action.cpp', sub1('if (arg == "appsave" || arg == "appclear"',
+    'if (arg == "hash") {\n\t\tstatus = fm_hash();\n\t} else if (arg == "appsave" || arg == "appclear"'))
+edit('gui/action.cpp', sub1('ADD_ACTION(fmapp);', 'ADD_ACTION(fmapp);\n\t\tADD_ACTION(fmfav);\n\t\tADD_ACTION(fminfo);'))
+edit('gui/objects.hpp', sub1('int fmapp(std::string arg);', 'int fmapp(std::string arg);\n\tint fmfav(std::string arg);\n\tint fminfo(std::string arg);'))
+
+# apps off and on
+edit('gui/action.cpp', sub1('DataManager::SetValue("tw_app_removable", Apps_Removable(a) ? 1 : 0);',
+    'DataManager::SetValue("tw_app_removable", Apps_Removable(a) ? 1 : 0);\n'
+    '\tDataManager::SetValue("tw_app_disabled", a.disabled ? 1 : 0);\n'
+    '\t// switching on is always allowed\n'
+    '\tDataManager::SetValue("tw_app_switch", a.disabled || !State_Protected(a.pkg) ? 1 : 0);\n'
+    '\tDataManager::SetValue("tw_app_state", a.disabled ? "Выключено" : "Включено");'))
+edit('gui/action.cpp', sub1('if (arg == "sort")\n\t\tDataManager::SetValue("tw_app_sort"', r"""if (arg == "toggle") {
+		const size_t index = DataManager::GetIntValue("tw_app_index");
+		if (index >= Apps_List().size())
+			return 0;
+		const App a = Apps_List()[index];
+		const int result = Apps_Enable(a.pkg, a.disabled);
+		sync();
+		if (result == STATE_OK) {
+			app_view();
+			app_show(index);
+		} else {
+			DataManager::SetValue("tw_app_state", result == STATE_UNKNOWN_FORMAT
+					? "Формат настроек не распознан, ничего не изменено" : "Не получилось, подробности в логе");
+		}
+		return 0;
+	}
+	if (arg == "sort")
+		DataManager::SetValue(""" + '"tw_app_sort"'))
+
+def fm_more_pages(s):
+    def button(x, y, icon, label, actions, cond=''):
+        return (f'<button style="main_button_half_height">{cond}<placement x="{x}" y="{y}"/><text>{label}</text>'
+                f'<icon resource="{icon}"/><actions>{actions}</actions></button>\n')
+    when = lambda var, val, op='=': f'<condition var1="{var}" op="{op}" var2="{val}"/>'
+    act = lambda f, v: f'<action function="{f}">{v}</action>'
+    def head(title, sub=''):
+        return ('<template name="page"/>\n'
+                f'<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{title}</text></text>\n'
+                + (f'<text style="text_m"><placement x="%col1_x_header%" y="%row4_header_y%"/><text>{sub}</text></text>\n' if sub else ''))
+    nav = lambda back: ''.join(f'<action><touch key="{k}"/>{act("page", p)}</action>\n' for k, p in (('back', back), ('home', 'main')))
+    text = lambda y, value: f'<text style="text_m"><placement x="%indent%" y="{y}"/><text>{value}</text></text>\n'
+    def inside(page, extra):
+        i = s.index(f'<page name="{page}">')
+        j = s.index('</page>', i)
+        return s[:j] + extra + s[j:]
+
+    # the list gives up a row for two buttons
+    i = s.index('<page name="filemanagerlist">')
+    j = s.index('</page>', i)
+    part = sub1('w="%content_width%" h="1150"', 'w="%content_width%" h="960"')(s[i:j])
+    s = s[:i] + part + s[j:]
+    extra = button('%indent%', '%row18a_y%', 'ic_ok', '{@fmx_favs=Favorites}', act('fmfav', 'open'))
+    for n, label in enumerate(('{@fmx_view=View}', '{@fmx_view_zip=View: ZIP}', '{@fmx_view_img=View: IMG}')):
+        extra += button('%center_x%', '%row18a_y%', 'ic_files', label, act('page', 'fm_view'), when('tw_fm_filter', n))
+    s = inside('filemanagerlist', extra)
+
+    extra = button('%indent%', '%row20_y%', 'ic_search', '{@fmx_info=Details}', act('fminfo', 'open'))
+    for on, label in ((0, '{@fmx_fav_add=Add to favorites}'), (1, '{@fmx_fav_del=Remove favorite}')):
+        extra += button('%center_x%', '%row17_y%', 'ic_ok', label, act('fmfav', 'toggle'),
+                        when('tw_fm_isfolder', 1) + when('tw_fm_fav_on', on))
+    extra += f'<action>{when("tw_fm_isfolder", 1)}{act("fmfav", "check")}</action>\n'
+    s = inside('filemanageroptions', extra)
+
+    s = inside('fm_archive', button('%indent%', '%row11_y%', 'ic_zip', 'TAR', ''.join(act('set', f'{k}={v}') for k, v in (
+        ('tw_back', 'filemanagerlist'), ('tw_action', 'fm'), ('tw_action_param', 'arctar'),
+        ('tw_action_text1', '{@fmx_pack=Pack}'), ('tw_action_text2', ''), ('tw_complete_text1', '{@fmx_pack=Pack}'),
+        ('tw_has_action2', '0'), ('tw_has_cancel', '0'))) + act('page', 'action_page')))
+
+    pages = '<page name="fm_view">\n' + head('{@fmx_view=View}')
+    for value, x, y, label in ((0, '%indent%', '%row5_y%', '{@fmx_all=All files}'), (1, '%center_x%', '%row5_y%', '{@fmx_only_zip=Only ZIP}'),
+                               (2, '%indent%', '%row8_y%', '{@fmx_only_img=Only IMG}')):
+        for chosen, icon in ((True, 'ic_ok'), (False, 'ic_files')):
+            pages += button(x, y, icon, label, act('set', f'tw_fm_filter={value}'), when('tw_fm_filter', value, '=' if chosen else '!='))
+    pages += button('%indent%', '%row14_y%', 'ic_ok', '{@fmx_dots_on=Hidden: shown}', act('set', 'tw_fm_hide=1'), when('tw_fm_hide', 0))
+    pages += button('%indent%', '%row14_y%', 'ic_cancel', '{@fmx_dots_off=Hidden: hidden}', act('set', 'tw_fm_hide=0'), when('tw_fm_hide', 1))
+    pages += nav('filemanagerlist') + '</page>\n'
+
+    pages += ('<page name="fm_favs">\n' + head('{@fmx_favs=Favorites}', '%tw_fm_fav_msg%')
+              + '<fmlist style="listbox"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1300"/>'
+                '<icon folder="folder" file="file"/><data mode="favourites"/></fmlist>\n'
+              + nav('filemanagerlist') + '</page>\n')
+
+    pages += ('<page name="fm_info">\n' + head('{@fmx_info=Details}', '%tw_filename1%')
+              + text(350, '{@fmx_i_type=Type}: %tw_fm_i_type%') + text(420, '{@fmx_i_size=Size}: %tw_fm_i_size%')
+              + text(490, '{@fmx_i_time=Changed}: %tw_fm_i_time%') + text(560, '{@fmx_i_mode=Permissions}: %tw_fm_i_mode%')
+              + text(630, '{@fmx_i_owner=Owner}: %tw_fm_i_owner%') + text(700, 'SELinux: %tw_fm_i_context%')
+              + text(770, '%tw_fm_i_link%')
+              + text(900, 'MD5: %tw_fm_md5%') + text(970, 'SHA-1: %tw_fm_sha1%') + text(1040, 'SHA-256: %tw_fm_sha256a%')
+              + text(1110, '%tw_fm_sha256b%')
+              + button('%center_x%', '%row21a_y%', 'ic_apply', '{@fmx_sums=Checksums}', ''.join(act('set', f'{k}={v}') for k, v in (
+                    ('tw_back', 'fm_info'), ('tw_action', 'fm'), ('tw_action_param', 'hash'),
+                    ('tw_action_text1', '{@fmx_sums=Checksums}'), ('tw_action_text2', ''), ('tw_complete_text1', '{@fmx_sums=Checksums}'),
+                    ('tw_has_action2', '0'), ('tw_has_cancel', '0'))) + act('page', 'action_page'), when('tw_fm_i_hash', 1))
+              + nav('filemanageroptions') + '</page>\n')
+    s = sub1('<page name="filemanageroptions">', pages + '\t\t<page name="filemanageroptions">')(s)
+
+    extra = text(660, '%tw_app_state%')
+    for off, icon, label in ((0, 'ic_cancel', '{@fmx_app_off=Disable}'), (1, 'ic_ok', '{@fmx_app_on=Enable}')):
+        extra += button('%center_x%', '1384', icon, label, act('fmapp', 'toggle'),
+                        when('tw_app_disabled', off) + when('tw_app_switch', 1))
+    return inside('app_view', extra)
+edit('gui/theme/common/portrait.xml', fm_more_pages)
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:

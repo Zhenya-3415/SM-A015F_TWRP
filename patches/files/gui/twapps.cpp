@@ -17,6 +17,7 @@
 #include "rapidxml.hpp"
 #include "fmlist.hpp"
 #include "twapps.hpp"
+#include "twstate.hpp"
 
 namespace {
 
@@ -467,10 +468,13 @@ int Apps_Load(const std::string& language)
 	const bool binary = xml.size() > 4 && memcmp(xml.data(), "ABX\0", 4) == 0;
 	if (binary ? !abx_packages(xml, packages) : !text_packages(xml, packages))
 		return APPS_UNREADABLE;
+	std::set<std::string> off;
+	State_Read(root + "/data/system/users/0", off);
 	long left = 600000;                             // files looked at for the sizes
 	for (Attrs& p : packages) {
 		App a;
 		a.pkg = p["name"];
+		a.disabled = off.count(a.pkg) != 0;
 		const std::string code = p["codePath"];
 		if (a.pkg.empty() || code.empty())
 			continue;
@@ -500,6 +504,18 @@ int Apps_Load(const std::string& language)
 	}
 	Apps_View(view_sort, view_system);
 	return APPS_OK;
+}
+
+int Apps_Enable(const std::string& pkg, bool enable)
+{
+	const int result = State_Set(root + "/data/system/users/0", pkg, enable);
+	if (result == STATE_OK) {
+		for (App& a : all)
+			if (a.pkg == pkg)
+				a.disabled = !enable;
+		Apps_View(view_sort, view_system);
+	}
+	return result;
 }
 
 // only what was installed into /data can be taken off
