@@ -1698,6 +1698,26 @@ for name, en, ru in (
         ('fmx_mod_enable', 'Enable', 'Включить'),
         ('fmx_mod_remove', 'Remove at boot', 'Удалить позже'),
         ('fmx_mod_keep', 'Do not remove', 'Не удалять'),
+        ('fmx_appear', 'Appearance', 'Оформление'),
+        ('fmx_statusbar', 'Status bar', 'Строка состояния'),
+        ('fmx_splash', 'Splash', 'Заставка'),
+        ('fmx_lockview', 'Lock screen', 'Экран блокировки'),
+        ('fmx_clock_left', 'Clock: left', 'Часы: слева'),
+        ('fmx_clock_mid', 'Clock: middle', 'Часы: по центру'),
+        ('fmx_clock_right', 'Clock: right', 'Часы: справа'),
+        ('fmx_clock_off', 'Clock: hidden', 'Часы: скрыты'),
+        ('fmx_cpu_on', 'Temperature: shown', 'Температура: есть'),
+        ('fmx_cpu_off', 'Temperature: hidden', 'Температура: нет'),
+        ('fmx_batt_on', 'Battery: shown', 'Батарея: есть'),
+        ('fmx_batt_off', 'Battery: hidden', 'Батарея: нет'),
+        ('fmx_l_clock_on', 'Clock: shown', 'Часы: есть'),
+        ('fmx_l_clock_off', 'Clock: hidden', 'Часы: нет'),
+        ('fmx_l_date_on', 'Date: shown', 'Дата: есть'),
+        ('fmx_l_date_off', 'Date: hidden', 'Дата: нет'),
+        ('fmx_l_notes_on', 'Notifications: shown', 'Уведомления: есть'),
+        ('fmx_l_notes_off', 'Notifications: hidden', 'Уведомления: нет'),
+        ('fmx_splash_hint', 'PNG from the custom/splash folder', 'PNG из папки custom/splash'),
+        ('fmx_splash_std', 'Usual', 'Обычная'),
         ('fmx_dir_card', 'Folder: SD card', 'Папка: SD-карта'),
         ('fmx_dir_int', 'Folder: internal', 'Папка: в памяти'),
         ('fmx_t_dark', 'Dark', 'Тёмная'),
@@ -3647,6 +3667,223 @@ def look_xml(s):
     return sub1('<page name="settings_font">', pages + '\t\t<page name="settings_font">')(s)
 edit('gui/theme/common/portrait.xml', look_xml)
 used_icons.update(('ic_storage', 'ic_resize', 'ic_defaults'))
+
+# 29. appearance settings: status bar, splash picture, what the lock screen shows
+SPLASH = '/cache/.twrp_splash.png'
+edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");', 'mPersist.SetValue("tw_adb_root", "1");\n'
+     + ''.join(f'\tmPersist.SetValue("{k}", "{v}");\n' for k, v in (
+         ('tw_sb_clock', 1), ('tw_sb_cpu', 1), ('tw_sb_batt', 1),
+         ('tw_lock_clock', 1), ('tw_lock_date', 1), ('tw_lock_batt', 1), ('tw_lock_notes', 1))).rstrip('\n')))
+
+# the status bar: what is shown and where the clock stands
+def status_bar(s):
+    def text(conds, x, value, placement=None):
+        c = ''.join(f'<condition var1="{a}" op="{op}" var2="{b}"/>' for a, op, b in conds)
+        p = f' placement="{placement}"' if placement is not None else ''
+        return (f'<text color="%text_color%"><conditions>{c}</conditions><font resource="font_m"/>'
+                f'<placement x="{x}" y="%row1_header_y%"{p}/><text>{value}</text></text>\n\t\t\t')
+    left, middle, right = ('%indent%', None), ('%center_x%', 5), ('%indent_right%', 1)
+    def bar(battery):
+        cpu = '{@cpu_temp=CPU: %tw_cpu_temp% °C}'
+        out = ''
+        for where, clock in ((left, 0), (middle, 1), (right, 2)):
+            out += text([('tw_sb_clock', '=', clock)], where[0], '%tw_time%', where[1])
+        # what stood where the clock now is moves to the middle
+        for conds, where in (([('tw_sb_clock', '!=', 0)], left), ([('tw_sb_clock', '=', 0)], middle)):
+            base = [('tw_sb_cpu', '=', 1)] + conds
+            out += text(base + [('tw_no_cpu_temp', '=', 0)], where[0], cpu, where[1])
+            out += text(base + [('tw_no_cpu_temp', '=', 1)], where[0], '%tw_version%', where[1])
+        if battery:
+            for conds, where in (([('tw_sb_clock', '!=', 2)], right), ([('tw_sb_clock', '=', 2)], middle)):
+                out += text([('tw_sb_batt', '=', 1), ('tw_no_battery_percent', '=', 0), ('tw_battery', '&gt;', 0),
+                             ('tw_battery', '&lt;', 101)] + conds, where[0], '{@battery_pct=Battery: %tw_battery%}', where[1])
+        return out
+    for name, battery in (('page', True), ('page_main', False)):
+        m = re.search(rf'<template name="{name}">.*?</template>', s, re.S)
+        part = m.group(0)
+        a = re.search(r'<text color="%text_color%">\s*<condition var1="tw_no_cpu_temp" var2="1"/>', part).start()
+        mark = '<!-- Custom position for status bar items if defined END -->'
+        b = part.index(mark) + len(mark)
+        part = part[:a] + bar(battery) + part[b:]
+        s = s[:m.start()] + part + s[m.end():]
+    return s
+edit('gui/theme/portrait_hdpi/ui.xml', status_bar)
+
+# the picture at start: /cache is there before the settings and the card are
+edit('gui/gui.cpp', sub1('''		flip();
+		PageManager::ReleasePackage("splash");
+	}''', '''		flip();
+		PageManager::ReleasePackage("splash");
+		gui_user_splash();
+	}'''))
+edit('gui/gui.cpp', sub1('extern "C" int gui_init(void)\n{', r"""// a picture of the user's own, over the usual one, fitted to the screen
+static void gui_user_splash()
+{
+	PartitionManager.Mount_By_Path("/cache", false);
+	if (access("/cache/.twrp_splash.png", R_OK) != 0)
+		return;
+	gr_surface picture = NULL, scaled = NULL;
+	if (res_create_surface("/cache/.twrp_splash.png", &picture) < 0 || !picture)
+		return;
+	const float w = gr_fb_width(), h = gr_fb_height();
+	const float scale = std::min(w / gr_get_width(picture), h / gr_get_height(picture));
+	if (res_scale_surface(picture, &scaled, scale, scale) == 0 && scaled) {
+		const int sw = gr_get_width(scaled), sh = gr_get_height(scaled);
+		gr_color(0, 0, 0, 255);
+		gr_fill(0, 0, w, h);
+		gr_blit(scaled, 0, 0, sw, sh, (w - sw) / 2, (h - sh) / 2);
+		flip();
+		res_free_surface(scaled);
+	}
+	res_free_surface(picture);
+}
+
+extern "C" int gui_init(void)
+{"""))
+edit('gui/gui.cpp', lambda s: '#include <algorithm>\n#include "partitions.hpp"\n' + s)
+
+SPLASH_CPP = r"""	} else if (arg == "splashes") {
+		DataManager::SetValue("tw_look_kind", "splash");
+		DataManager::SetValue("tw_look_dir", custom_folder("splash"));
+		DataManager::SetValue("tw_look_zip", "");
+		gui_changePage("splash_list");
+	} else if (arg == "splash") {
+		const std::string file = DataManager::GetStrValue("tw_look_zip");
+		if (file.empty())
+			return 0;
+		DataManager::SetValue("tw_look_zip", "");
+		const bool ok = set_splash(file);
+		DataManager::SetValue("tw_splash_msg", ok ? "Заставка сохранена, появится при следующем запуске"
+				: "Не подходит: нужна картинка PNG до 8 МБ, а раздел /cache должен монтироваться");
+		gui_changePage("settings_splash");
+	} else if (arg == "nosplash") {
+		PartitionManager.Mount_By_Path("/cache", false);
+		unlink("/cache/.twrp_splash.png");
+		DataManager::SetValue("tw_splash_msg", "Возвращена обычная заставка");
+	} else if (arg == "where") {"""
+edit('gui/action.cpp', sub1('\t} else if (arg == "where") {', SPLASH_CPP))
+edit('gui/action.cpp', sub1('for (const char* name : { "themes", "fonts", "addons" })', 'for (const char* name : { "themes", "fonts", "addons", "splash" })'))
+edit('gui/action.cpp', sub1('int GUIAction::fmlook(std::string arg)', r"""// copied to /cache only once it has been read as a picture
+static bool set_splash(const std::string& file)
+{
+	struct stat st;
+	if (stat(file.c_str(), &st) != 0 || st.st_size <= 0 || st.st_size > (8 << 20))
+		return false;
+	gr_surface picture = NULL;
+	if (res_create_surface(file.c_str(), &picture) < 0 || !picture)
+		return false;
+	const bool fits = gr_get_width(picture) <= 4096 && gr_get_height(picture) <= 4096;
+	res_free_surface(picture);
+	if (!fits || !PartitionManager.Mount_By_Path("/cache", false))
+		return false;
+	const char* part = "/cache/.twrp_splash.part";
+	if (TWFunc::copy_file(file, part, 0644) != 0 || rename(part, "/cache/.twrp_splash.png") != 0) {
+		unlink(part);
+		return false;
+	}
+	sync();
+	return true;
+}
+
+int GUIAction::fmlook(std::string arg)"""))
+
+# the lock screen shows what was chosen
+def lock_screen(s):
+    s = sub1('''		Text(middle, mRenderY + 70, DataManager::GetStrValue("tw_time"), mBigFont, mTextColor, mRenderW);
+		// the pattern and the keypad are tall: fewer notifications above them
+		Notes(mRenderY + 170, kind == LOCK_PASSWORD ? 3 : 2);''', '''		if (DataManager::GetIntValue("tw_lock_clock"))
+			Text(middle, mRenderY + 70, DataManager::GetStrValue("tw_time"), mBigFont, mTextColor, mRenderW);
+		std::string line;
+		if (DataManager::GetIntValue("tw_lock_date")) {
+			const time_t now = time(NULL);
+			tm parts;
+			char day[16];
+			if (localtime_r(&now, &parts) && strftime(day, sizeof(day), "%d.%m.%Y", &parts))
+				line = day;
+		}
+		const int charge = DataManager::GetIntValue("tw_battery");
+		if (DataManager::GetIntValue("tw_lock_batt") && charge > 0 && charge <= 100)
+			line += (line.empty() ? "" : "   ") + std::to_string(charge) + "%";
+		if (!line.empty())
+			Text(middle, mRenderY + 150, line, mFont, mTextColor, mRenderW);
+		// the pattern and the keypad are tall: fewer notifications above them
+		if (DataManager::GetIntValue("tw_lock_notes"))
+			Notes(mRenderY + (line.empty() ? 170 : 215), 2);''')(s)
+    return sub1('std::string s = DataManager::GetStrValue("tw_time") + "|"',
+                'std::string s = DataManager::GetStrValue("tw_battery") + "|" + DataManager::GetStrValue("tw_time") + "|"')(s)
+edit('gui/twlock.cpp', lock_screen)
+
+def appearance(s):
+    def button(x, y, icon, label, actions, cond=''):
+        return (f'<button style="main_button_half_height">{cond}<placement x="{x}" y="{y}"/><text>{label}</text>'
+                f'<icon resource="{icon}"/><actions>{actions}</actions></button>\n')
+    when = lambda var, val, op='=': f'<condition var1="{var}" op="{op}" var2="{val}"/>'
+    act = lambda f, v: f'<action function="{f}">{v}</action>'
+    def head(title, sub=''):
+        return ('<template name="page"/>\n'
+                f'<text style="text_l"><placement x="%col1_x_header%" y="%row3_header_y%"/><text>{title}</text></text>\n'
+                + (f'<text style="text_m"><placement x="%col1_x_header%" y="%row4_header_y%"/><text>{sub}</text></text>\n' if sub else ''))
+    nav = lambda back: ''.join(f'<action><touch key="{k}"/>{act("page", p)}</action>\n' for k, p in (('back', back), ('home', 'main')))
+
+    # colours and font move from the settings into one page with the rest of the appearance
+    i = s.index('<page name="settings">')
+    j = s.index('</page>', i)
+    part, n = re.subn(r'<button style="main_button_half_height"><placement x="%(?:indent|center_x)%" y="%row21a_y%"/>'
+                      r'<text>\{@(?:palette_btn|fmx_font)=[^}]*\}</text>.*?</button>\n?', '', s[i:j], flags=re.S)
+    assert n == 2, n
+    part += button('%indent%', '%row21a_y%', 'ic_palette', '{@fmx_appear=Appearance}', act('page', 'settings_look'))
+    part += button('%center_x%', '%row21a_y%', 'ic_clock', '{@fmx_statusbar=Status bar}', act('page', 'settings_bar'))
+    s = s[:i] + part + s[j:]
+    for name in ('settings_palette', 'settings_font', 'look_list'):
+        i = s.index(f'<page name="{name}">')
+        j = s.index('</page>', i)
+        part, n = re.subn(r'(<touch key="back"/>(?:</action>)?\s*<action function="page">)settings(</action>)', r'\1settings_look\2', s[i:j])
+        assert n == 1, (name, n)
+        s = s[:i] + part + s[j:]
+
+    pages = '<page name="settings_look">\n' + head('{@fmx_appear=Appearance}')
+    pages += button('%indent%', '%row5_y%', 'ic_palette', '{@palette_btn=Colours}', act('page', 'settings_palette'))
+    pages += button('%center_x%', '%row5_y%', 'ic_language', '{@fmx_font=Font}', act('page', 'settings_font'))
+    pages += button('%indent%', '%row8_y%', 'ic_resize', '{@fmx_text_size=Text size}', act('page', 'settings_size'))
+    pages += button('%center_x%', '%row8_y%', 'ic_image', '{@fmx_splash=Splash}',
+                    act('set', 'tw_splash_msg=') + act('page', 'settings_splash'))
+    pages += button('%indent%', '%row11_y%', 'ic_lock', '{@fmx_lockview=Lock screen}', act('page', 'settings_lockview'))
+    pages += nav('settings') + '</page>\n'
+
+    pages += '<page name="settings_bar">\n' + head('{@fmx_statusbar=Status bar}')
+    for n, label in enumerate(('{@fmx_clock_left=Clock: left}', '{@fmx_clock_mid=Clock: middle}',
+                               '{@fmx_clock_right=Clock: right}', '{@fmx_clock_off=Clock: hidden}')):
+        pages += button('%indent%', '%row5_y%', 'ic_clock', label, act('set', f'tw_sb_clock={(n + 1) % 4}'), when('tw_sb_clock', n))
+    def switch(x, y, var, icon, on, off):
+        return (button(x, y, 'ic_ok', on, act('set', f'{var}=0'), when(var, 1))
+                + button(x, y, 'ic_cancel', off, act('set', f'{var}=1'), when(var, 0)))
+    pages += switch('%indent%', '%row8_y%', 'tw_sb_cpu', 'ic_ok', '{@fmx_cpu_on=Temperature: shown}', '{@fmx_cpu_off=Temperature: hidden}')
+    pages += switch('%indent%', '%row11_y%', 'tw_sb_batt', 'ic_ok', '{@fmx_batt_on=Battery: shown}', '{@fmx_batt_off=Battery: hidden}')
+    pages += nav('settings') + '</page>\n'
+
+    pages += '<page name="settings_lockview">\n' + head('{@fmx_lockview=Lock screen}')
+    for y, var, on, off in (('%row5_y%', 'tw_lock_clock', '{@fmx_l_clock_on=Clock: shown}', '{@fmx_l_clock_off=Clock: hidden}'),
+                            ('%row8_y%', 'tw_lock_date', '{@fmx_l_date_on=Date: shown}', '{@fmx_l_date_off=Date: hidden}'),
+                            ('%row11_y%', 'tw_lock_batt', '{@fmx_batt_on=Battery: shown}', '{@fmx_batt_off=Battery: hidden}'),
+                            ('%row14_y%', 'tw_lock_notes', '{@fmx_l_notes_on=Notifications: shown}', '{@fmx_l_notes_off=Notifications: hidden}')):
+        pages += switch('%indent%', y, var, 'ic_ok', on, off)
+    pages += button('%center_x%', '%row5_y%', 'ic_lock', '{@lock_btn=Screen lock}', act('page', 'lock_setup'))
+    pages += nav('settings_look') + '</page>\n'
+
+    pages += ('<page name="settings_splash">\n' + head('{@fmx_splash=Splash}', '{@fmx_splash_hint=PNG from the custom/splash folder}')
+              + '<text style="text_m"><placement x="%indent%" y="%row2_y%"/><text>%tw_splash_msg%</text></text>\n'
+              + button('%indent%', '%row8_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'splashes'))
+              + button('%center_x%', '%row8_y%', 'ic_defaults', '{@fmx_splash_std=Usual}', act('fmlook', 'nosplash'))
+              + nav('settings_look') + '</page>\n')
+    pages += ('<page name="splash_list">\n' + head('{@fmx_splash=Splash}', '%tw_look_dir%')
+              + '<fileselector style="fileselector"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1300"/>'
+                '<filter folders="0" files="1" nav="0" extn=".png"/><path name="tw_look_dir" default="/sdcard/custom/themes"/>'
+                '<data name="tw_look_zip"/><selection name="tw_look_file"/></fileselector>\n'
+              + f'<action><condition var1="tw_look_zip" op="modified"/>{act("fmlook", "splash")}</action>\n'
+              + nav('settings_splash') + '</page>\n')
+    return sub1('<page name="settings_font">', pages + '\t\t<page name="settings_font">')(s)
+edit('gui/theme/common/portrait.xml', appearance)
+used_icons.update(('ic_clock', 'ic_image', 'ic_palette', 'ic_lock', 'ic_language'))
 
 translated = ['gui/action.cpp', 'gui/twlock.cpp', 'gui/fmlist.cpp', 'partition.cpp', 'partitionmanager.cpp']
 for name in translated:
