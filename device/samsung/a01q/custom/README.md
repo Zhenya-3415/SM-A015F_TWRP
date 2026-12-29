@@ -30,7 +30,7 @@ TWRP сам создаёт её на SD-карте (первый раздел) �
 
 ## Шрифт
 
-В архиве `regular.ttf`, по желанию `light.ttf`, `medium.ttf`, `bold.ttf`.
+В архиве `regular.ttf`, по желанию `light.ttf`, `medium.ttf`, `semibold.ttf`, `bold.ttf`.
 Для русского языка в шрифте нужна кириллица.
 
 ## Аддон

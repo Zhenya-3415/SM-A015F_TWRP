@@ -1724,9 +1724,11 @@ for name, en, ru in (
         ('fmx_t_white', 'White', 'Белая'),
         ('fmx_t_accent', 'Accent', 'Акцентная'),
         ('fmx_from_folder', 'From folder', 'Из папки'),
-        ('fmx_text_size', 'Text size', 'Размер текста'),
-        ('fmx_size_hint', 'Apply to redraw the screen', '«Применить» перерисует экран'),
+        ('fmx_text_size', 'Size and weight', 'Размер и толщина'),
+        ('fmx_size_hint', 'The screen is redrawn when you let go', 'Экран перерисуется, когда отпустить ползунок'),
         ('fmx_size_now', 'Size', 'Размер'),
+        ('fmx_weight_now', 'Weight', 'Толщина'),
+        ('fmx_size_reset', 'Default', 'По умолчанию'),
         ('fmx_by', 'Author', 'Автор'),
         ('fmx_ver', 'Version', 'Версия'),
         ('fmx_favs', 'Favorites', 'Избранное'),
@@ -1768,10 +1770,6 @@ for name, en, ru in (
         ('fmx_font', 'Font', 'Шрифт'),
         ('fmx_font_hint', 'The screen is redrawn right away', 'Экран перерисуется сразу'),
         ('fmx_font_cond', 'Narrow', 'Узкий'),
-        ('fmx_w_light', 'Light', 'Тонкий'),
-        ('fmx_w_regular', 'Regular', 'Обычный'),
-        ('fmx_w_medium', 'Medium', 'Средний'),
-        ('fmx_w_bold', 'Bold', 'Жирный'),
         ('fmx_enter_new', 'Enter a name for the new file or folder:', 'Введите название нового файла или папки:'),
         ('fmx_enter_rename', 'Enter a new name:', 'Введите новое название:'),
         ('fmx_enter_search', 'Enter a part of the name:', 'Введите часть названия для поиска:'),
@@ -2513,18 +2511,20 @@ std::string gui_font_file(const std::string& file, int* percent)
 	if (file != "RobotoCondensed-Regular.ttf")
 		return file;
 	std::string family = DataManager::GetStrValue("tw_font");
-	std::string weight = DataManager::GetStrValue("tw_font_weight");
+	const int thickness = DataManager::GetIntValue("tw_font_wght");
+	const std::string weight = thickness == 300 ? "light" : thickness == 500 ? "medium"
+			: thickness == 600 ? "semibold" : thickness == 700 ? "bold" : "regular";
 	if (family != "roboto" && family != "source")
 		family = "condensed";
-	if (weight != "light" && weight != "medium" && weight != "bold")
-		weight = "regular";
 	// the wider faces are set a little smaller so that long labels still fit
 	if (family == "roboto")
-		*percent = weight == "bold" ? 87 : 90;
+		*percent = weight == "bold" ? 87 : weight == "semibold" ? 88 : 90;
 	else if (family == "source")
-		*percent = weight == "bold" ? 92 : 95;
+		*percent = weight == "bold" ? 92 : weight == "semibold" ? 93 : 95;
 	else if (weight == "bold")
 		*percent = 96;
+	else if (weight == "semibold")
+		*percent = 98;
 	else if (weight == "regular")
 		return file;
 	return "tw_" + family + "_" + weight + ".ttf";
@@ -2608,7 +2608,7 @@ edit('data.cpp', sub1('''	update_tz_environment_variables();
 	apply_adb_root();
 	gui_palette_sync();'''))
 edit('data.cpp', sub1('mPersist.SetValue("tw_adb_root", "1");',
-                      f'mPersist.SetValue("tw_adb_root", "1");\n\tmPersist.SetValue("tw_palette", "{default}");\n\tmPersist.SetValue("tw_font", "condensed");\n\tmPersist.SetValue("tw_font_weight", "regular");'))
+                      f'mPersist.SetValue("tw_adb_root", "1");\n\tmPersist.SetValue("tw_palette", "{default}");\n\tmPersist.SetValue("tw_font", "condensed");\n\tmPersist.SetValue("tw_font_wght", "400");'))
 
 # the icon sits over the label on tall buttons, beside it on low ones
 edit('gui/objects.hpp', sub1('''	GUIImage* mButtonImg;
@@ -2777,7 +2777,7 @@ def font_pages(s):
     def choice(x, y, variable, value, label):
         # the chosen entry carries the tick
         out = ''
-        for chosen, icon in ((True, 'ic_ok'), (False, 'ic_language' if variable == 'tw_font' else 'ic_rename')):
+        for chosen, icon in ((True, 'ic_ok'), (False, 'ic_language')):
             op = '=' if chosen else '!='
             out += (f'<button style="main_button_half_height"><condition var1="{variable}" op="{op}" var2="{value}"/>'
                     f'<placement x="{x}" y="{y}"/><text>{label}</text><icon resource="{icon}"/><actions>'
@@ -2786,10 +2786,6 @@ def font_pages(s):
     page += choice('%indent%', '%row5_y%', 'tw_font', 'condensed', '{@fmx_font_cond=Narrow}')
     page += choice('%center_x%', '%row5_y%', 'tw_font', 'roboto', 'Roboto')
     page += choice('%indent%', '%row8_y%', 'tw_font', 'source', 'Source Sans')
-    page += choice('%indent%', '%row11_y%', 'tw_font_weight', 'light', '{@fmx_w_light=Light}')
-    page += choice('%center_x%', '%row11_y%', 'tw_font_weight', 'regular', '{@fmx_w_regular=Regular}')
-    page += choice('%indent%', '%row14_y%', 'tw_font_weight', 'medium', '{@fmx_w_medium=Medium}')
-    page += choice('%center_x%', '%row14_y%', 'tw_font_weight', 'bold', '{@fmx_w_bold=Bold}')
     page += ''.join(f'<action><touch key="{k}"/><action function="page">{p}</action></action>\n'
                     for k, p in (('back', 'settings'), ('home', 'main')))
     return s.replace('<page name="settings">', page + '</page>\n\t\t<page name="settings">', 1)
@@ -3461,7 +3457,7 @@ edit('gui/resources.cpp', sub1('''		std::string tmpname = "/tmp/" + file;
 		}
 		else if (ExtractResource'''))
 
-# the slider can go in steps and then shows a mark for each
+# the slider can go in steps
 def step_member(s):
     s, n = re.subn(r'(class GUISliderValue\b.*?)(\n\t[^\n]*\bmShowCurr\b)', r'\1\n\tint mStep; // 0: any value\2', s, count=1, flags=re.S)
     assert n == 1
@@ -3476,17 +3472,7 @@ def steps(s):
 			newVal = std::min(newVal, mMax);
 			mValuePct = pctFromValue(newVal);
 		}''')(s)
-    return sub1('// slider\n', '''// a mark for every step
-	if (mStep > 0 && mMax > mMin) {
-		gr_color(mLineColor.red, mLineColor.green, mLineColor.blue, mLineColor.alpha);
-		for (int v = mMin; v <= mMax; v += mStep) {
-			const int x = mLineX + mSliderW / 2 + (v - mMin) * (mLineW - mSliderW) / (mMax - mMin);
-			gr_fill(x - 2, mLineY - mSliderH / 2, 4, mSliderH);
-		}
-	}
-
-	// slider
-''')(s)
+    return s
 edit('gui/slidervalue.cpp', steps)
 
 # folders chosen by a button are read anew, like the one of the file manager
@@ -3642,15 +3628,20 @@ def look_xml(s):
     s = s[:i] + part + s[j:]
 
     extra = button('%center_x%', '%row8_y%', 'ic_open', '{@fmx_from_folder=From folder}', act('fmlook', 'fonts'))
-    extra += button('%indent%', '%row17_y%', 'ic_resize', '{@fmx_text_size=Text size}', act('page', 'settings_size'))
+    extra += button('%indent%', '%row11_y%', 'ic_resize', '{@fmx_text_size=Size and weight}', act('page', 'settings_size'))
     s = inside('settings_font', extra)
 
-    pages = ('<page name="settings_size">\n' + head('{@fmx_text_size=Text size}', '{@fmx_size_hint=Apply to redraw the screen}')
-             + '<slidervalue><placement x="%indent%" y="%row5_y%" w="%content_width%"/>'
-               '<text>{@fmx_size_now=Size}: %tw_font_size%%</text>'
-               '<data variable="tw_font_size" min="80" max="125" step="5" showcurr="0" changeondrag="1"/></slidervalue>\n'
-             + button('%center_x%', '%row21a_y%', 'ic_apply', '{@fmx_apply=Apply}', act('setpalette', ''))
-             + button('%indent%', '%row21a_y%', 'ic_defaults', '100%', act('set', 'tw_font_size=100') + act('setpalette', ''))
+    def size_slider(row, label, variable, low, high, step):
+        # the same as the brightness slider of TWRP; the screen is redrawn on release
+        return (f'<slidervalue><placement x="%indent%" y="{row}" w="%content_width%"/><text>{label}</text>'
+                f'<data variable="{variable}" min="{low}" max="{high}" step="{step}"/>'
+                '<actions><action function="setpalette"></action></actions></slidervalue>\n')
+    pages = ('<page name="settings_size">\n' + head('{@fmx_text_size=Size and weight}', '{@fmx_size_hint=The screen is redrawn when you let go}')
+             + size_slider('%row5_y%', '{@fmx_size_now=Size}: %tw_font_size%%', 'tw_font_size', 80, 125, 5)
+             + size_slider('%row10_y%', '{@fmx_weight_now=Weight}: %tw_font_wght%', 'tw_font_wght', 300, 700, 100)
+             + button('%indent%', '%row21a_y%', 'ic_defaults', '{@fmx_size_reset=Default}',
+                      act('set', 'tw_font_size=100') + act('set', 'tw_font_wght=400') + act('setpalette', ''),
+                      style='main_button_half_height_full_width')
              + nav('settings_font') + '</page>\n')
     pages += ('<page name="look_list">\n' + head('{@fmx_from_folder=From folder}', '%tw_look_dir%')
               + '<fileselector style="fileselector"><placement x="%indent%" y="%row1_y%" w="%content_width%" h="1300"/>'
@@ -3843,7 +3834,7 @@ def appearance(s):
     pages = '<page name="settings_look">\n' + head('{@fmx_appear=Appearance}')
     pages += button('%indent%', '%row5_y%', 'ic_palette', '{@palette_btn=Colours}', act('page', 'settings_palette'))
     pages += button('%center_x%', '%row5_y%', 'ic_language', '{@fmx_font=Font}', act('page', 'settings_font'))
-    pages += button('%indent%', '%row8_y%', 'ic_resize', '{@fmx_text_size=Text size}', act('page', 'settings_size'))
+    pages += button('%indent%', '%row8_y%', 'ic_resize', '{@fmx_text_size=Size and weight}', act('page', 'settings_size'))
     pages += button('%center_x%', '%row8_y%', 'ic_image', '{@fmx_splash=Splash}',
                     act('set', 'tw_splash_msg=') + act('page', 'settings_splash'))
     pages += button('%indent%', '%row11_y%', 'ic_lock', '{@fmx_lockview=Lock screen}', act('page', 'settings_lockview'))
