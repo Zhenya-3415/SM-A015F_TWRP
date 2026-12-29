@@ -1,7 +1,7 @@
 DEVICE_PATH := device/samsung/a01q
 ALLOW_MISSING_DEPENDENCIES := true
 
-# 32-bit userspace on a 64-bit kernel (as in stock A015FXXS6CWG1)
+# 32-bit userspace on a 64-bit kernel (as in stock SDM439/A01 firmware)
 TARGET_ARCH := arm
 TARGET_ARCH_VARIANT := armv7-a-neon
 TARGET_CPU_ABI := armeabi-v7a
@@ -51,7 +51,7 @@ BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA4096
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 0
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 1
 
-# Must match stock A015FXXS6CWG1: a newer value can make keymaster upgrade the /data keys,
+# Must match the stock SDM439/A01 firmware: a newer value can make keymaster upgrade the /data keys,
 # after which stock Android can no longer use them
 PLATFORM_VERSION := 12
 PLATFORM_VERSION_LAST_STABLE := $(PLATFORM_VERSION)
@@ -83,7 +83,7 @@ BOARD_USES_METADATA_PARTITION := true
 # kernel 4.9 only knows fscrypt v1 policies (backup/restore of encrypted folders)
 TW_USE_FSCRYPT_POLICY := 1
 
-# Dynamic partitions (SUPER from A01Q_EUR_OPEN.pit: 7714816 sectors x 512 B)
+# Dynamic partitions (SUPER from the stock PIT: 7714816 sectors x 512 B)
 BOARD_SUPER_PARTITION_SIZE := 3949985792
 
 # Status bar: the notch hides the default centred clock; battery is read from sysfs (no health HAL)

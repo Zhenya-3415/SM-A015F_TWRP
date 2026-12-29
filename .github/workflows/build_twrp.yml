@@ -1,4 +1,4 @@
-name: Build TWRP (SM-A015F)
+name: Build TWRP (SDM439/A01)
 
 on:
   workflow_dispatch:
@@ -115,11 +115,11 @@ jobs:
           test "$(stat -c%s artifacts/recovery.img)" -le 67108864
           cd artifacts
           python3 "$HOME/twrp/external/avb/avbtool.py" make_vbmeta_image --flags 3 --padding_size 4096 --output vbmeta_disabled.img
-          tar -H ustar -cf twrp-a01q.tar recovery.img vbmeta_disabled.img
-          sha256sum recovery.img vbmeta_disabled.img twrp-a01q.tar > SHA256SUMS
+          tar -H ustar -cf twrp-A01.tar recovery.img vbmeta_disabled.img
+          sha256sum recovery.img vbmeta_disabled.img twrp-A01.tar > SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         if: env.BUILD == 'true'
         with:
-          name: twrp-a01q
+          name: twrp-A01
           path: artifacts/

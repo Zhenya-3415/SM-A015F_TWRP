@@ -1,4 +1,4 @@
-# TWRP 12.1 для Samsung Galaxy A01 (SM-A015F, a01q)
+# TWRP 12.1 для Samsung Galaxy A01 (SDM439/A01) by #Dolbaeb
 
 Содержимое этой папки кладётся в **корень** репозитория. Запуск: Actions → Build TWRP → Run workflow (build = true).
 
@@ -6,7 +6,7 @@
 - build = false: только `repo init` (проверка манифеста).
 
 ## Что откуда
-- `prebuilt/Image.gz`, `dtb/a01q.dtb`, `dtbo.img`: из стокового recovery.img (A015FXXS6CWG1).
+- `prebuilt/Image.gz`, `dtb/a01q.dtb`, `dtbo.img`: из стокового recovery.img.
 - `reference/dts`: декомпилированные DTB/DTBO, только для справки, в сборке не участвуют.
 - Ядро из исходников не собирается, используется стоковое.
 
@@ -14,7 +14,7 @@
 - Нужен разблокированный загрузчик (стирает данные).
 - Сохраните стоковые recovery, boot, vbmeta и EFS.
 - AVB: обычно нужен отключённый vbmeta, иначе устройство может не загрузить образ.
-- Прошивка: `twrp-a01q.tar` в слот AP в Odin, снять Auto Reboot, затем сразу загрузиться в recovery.
+- Прошивка: `twrp-A01.tar` в слот AP в Odin, снять Auto Reboot, затем сразу загрузиться в recovery.
 
 ## Не проверено
 Сборка и запуск на устройстве не проверялись. Расшифровка /data не включена.

@@ -5,5 +5,5 @@ $(call inherit-product, device/samsung/a01q/device.mk)
 PRODUCT_DEVICE := a01q
 PRODUCT_NAME := twrp_a01q
 PRODUCT_BRAND := samsung
-PRODUCT_MODEL := SM-A015F
+PRODUCT_MODEL := SDM439-A01
 PRODUCT_MANUFACTURER := samsung
