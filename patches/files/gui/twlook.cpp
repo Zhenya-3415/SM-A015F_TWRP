@@ -129,12 +129,13 @@ void Look_Setup(const LookColors& colors)
 		ground_upto = 255;
 	} else if (look.mode == LOOK_ACCENT || !look.background.empty() || !look.card.empty()) {
 		if (look.mode == LOOK_ACCENT) {
-			g = mix(g, accent, 13, 100);
-			c = mix(c, accent, 22, 100);
+			// no grey in the mix: a tinted grey looks faded, black with the colour stays clean
+			g = grey(0);
+			c = mix(grey(0), accent, 17, 100);
 		}
 		g = rgb_of(look.background, g);
 		c = rgb_of(look.card, c);
-		const Rgb line = look.mode == LOOK_ACCENT ? mix({ 46, 49, 56 }, accent, 28, 100) : Rgb{ 46, 49, 56 };
+		const Rgb line = look.mode == LOOK_ACCENT ? mix(grey(0), accent, 36, 100) : Rgb{ 46, 49, 56 };
 		const Point p[] = { { 0, mix(g, grey(0), 1, 2) }, { low, g }, { card, c }, { 46, line },
 				    { 70, mix(line, grey(70), 1, 2) }, { 100, grey(100) } };
 		curve(p, 6);
