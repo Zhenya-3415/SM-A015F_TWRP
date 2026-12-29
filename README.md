@@ -1,4 +1,4 @@
-# TWRP 12.1 для Samsung Galaxy A01 (SDM439/A01) by #Dolbaeb
+# TWRP 12.1 для Samsung Galaxy A01 by #Dolbaeb
 
 Содержимое этой папки кладётся в **корень** репозитория. Запуск: Actions → Build TWRP → Run workflow (build = true).
 

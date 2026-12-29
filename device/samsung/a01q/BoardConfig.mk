@@ -1,7 +1,7 @@
 DEVICE_PATH := device/samsung/a01q
 ALLOW_MISSING_DEPENDENCIES := true
 
-# 32-bit userspace on a 64-bit kernel (as in stock SDM439/A01 firmware)
+# 32-bit userspace on a 64-bit kernel (as in stock Galaxy A01 firmware)
 TARGET_ARCH := arm
 TARGET_ARCH_VARIANT := armv7-a-neon
 TARGET_CPU_ABI := armeabi-v7a
@@ -51,7 +51,7 @@ BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA4096
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 0
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 1
 
-# Must match the stock SDM439/A01 firmware: a newer value can make keymaster upgrade the /data keys,
+# Must match the stock Galaxy A01 firmware: a newer value can make keymaster upgrade the /data keys,
 # after which stock Android can no longer use them
 PLATFORM_VERSION := 12
 PLATFORM_VERSION_LAST_STABLE := $(PLATFORM_VERSION)

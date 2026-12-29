@@ -40,7 +40,7 @@ on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
 
-# --- FBE decryption (Qualcomm keymaster/gatekeeper, blobs from the stock SDM439/A01 vendor) ---
+# --- FBE decryption (Qualcomm keymaster/gatekeeper, blobs from the stock Galaxy A01 vendor) ---
 # TAs are in the apnhlos partition, stock mounts it on /vendor/firmware_mnt.
 on boot
     mkdir /vendor/firmware_mnt
