@@ -57,6 +57,9 @@ jobs:
         run: |
           mkdir -p "$HOME/twrp/device/samsung"
           rsync -a --delete device/samsung/a01q/ "$HOME/twrp/device/samsung/a01q/"
+          # an upload through Windows or the web page drops the executable bit
+          root="$HOME/twrp/device/samsung/a01q/recovery/root"
+          chmod 755 "$root"/system/bin/* "$root"/vendor/bin/qseecomd "$root"/vendor/bin/hw/*
           git -C "$HOME/twrp/bootable/recovery" checkout -q .
           python3 patches/apply.py "$HOME/twrp/bootable/recovery"
           # libresetprop (needed by FBE decryption) is built from magisk-prebuilt
