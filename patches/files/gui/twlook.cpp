@@ -130,12 +130,14 @@ void Look_Setup(const LookColors& colors)
 	} else if (look.mode == LOOK_ACCENT || !look.background.empty() || !look.card.empty()) {
 		if (look.mode == LOOK_ACCENT) {
 			// no grey in the mix: a tinted grey looks faded, black with the colour stays clean
-			g = grey(0);
-			c = mix(grey(0), accent, 17, 100);
+			// a soft ground, not pure black; the cards are the colour lifted by the same step
+			g = { 20, 20, 22 };
+			const Rgb tint = mix(grey(0), accent, 17, 100);
+			c = { tint.r + 12, tint.g + 12, tint.b + 12 };
 		}
 		g = rgb_of(look.background, g);
 		c = rgb_of(look.card, c);
-		const Rgb line = look.mode == LOOK_ACCENT ? mix(grey(0), accent, 36, 100) : Rgb{ 46, 49, 56 };
+		const Rgb line = look.mode == LOOK_ACCENT ? mix(g, accent, 34, 100) : Rgb{ 46, 49, 56 };
 		const Point p[] = { { 0, mix(g, grey(0), 1, 2) }, { low, g }, { card, c }, { 46, line },
 				    { 70, mix(line, grey(70), 1, 2) }, { 100, grey(100) } };
 		curve(p, 6);
